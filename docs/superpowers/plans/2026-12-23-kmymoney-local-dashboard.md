@@ -4,16 +4,20 @@
 
 **Goal:** Локальное браузерное приложение, которое читает `.kmy` без изменения исходника и показывает отчёты «Результат» и «Пассивный доход» по портфелю, вкладам и их объединению.
 
-**Architecture:** Python/FastAPI backend слушает только `127.0.0.1`, принимает `.kmy` в память, при необходимости расшифровывает через локальный `gpg`, разбирает XML KMyMoney и загружает нормализованные данные в SQLite `:memory:`. Расчёты выполняются точными `Fraction` в базовой валюте файла; SPA на React/Vite получает готовые JSON-срезы и drill-down. На диск пишется только `config.json` с правами `0600`.
+**Architecture:** Приложение разрабатывается, тестируется и запускается в Docker. Runtime-образ на `python:3.12-slim-bookworm` содержит backend, собранный SPA и `gnupg`; dev-сервис монтирует исходники, но все зависимости установлены в образ. Backend принимает `.kmy` в память, разбирает XML KMyMoney и загружает нормализованные данные в SQLite `:memory:`. Расчёты — точные `Fraction` в базовой валюте файла; SPA на React/Vite получает JSON-срезы и drill-down. Docker Compose публикует только `127.0.0.1:8000`, а `config.json` с правами `0600` хранится в именованном volume `/data`.
 
-**Tech Stack:** Python 3.12+ (проверено на 3.14), FastAPI, Uvicorn, Pydantic, pytest, `fractions.Fraction`, `sqlite3`, `subprocess(gpg)`; React + TypeScript + Vite, Recharts, Vitest + Testing Library. Все npm-ассеты собираются локально, CDN и телеметрия не используются.
+**Tech Stack:** Docker + Docker Compose; `python:3.12-slim-bookworm`, `node:22-bookworm-slim` (только build/dev), `gnupg`, `pinentry-curses`; Python 3.12, FastAPI, Uvicorn, Pydantic, pytest, `fractions.Fraction`, `sqlite3`, `subprocess(gpg)`; React + TypeScript + Vite, Recharts, Vitest + Testing Library. Все npm-ассеты собираются локально в образе, CDN и телеметрия не используются; на хосте не нужны Python/Node.
 
 **Spec:** `docs/superpowers/specs/2026-12-23-kmymoney-local-dashboard-design.md`
 
 ## Global Constraints
 
-- Сервер слушает только `127.0.0.1`; никаких исходящих сетевых запросов и внешних CDN/шрифтов/котировок.
-- Исходный `.kmy` не изменяется; расшифрованные байты и XML живут только в памяти процесса, временные расшифрованные файлы не создаются.
+- Всё разрабатывается и проверяется внутри Docker: на хосте достаточно Docker Engine/Compose. Runtime-сервис публикует порт только как `127.0.0.1:8000:8000`; внутри контейнера процесс слушает `0.0.0.0:8000` (иначе проброс порта не работает), но наружу контейнер не доступен.
+- Все команды из шагов выполняются из корня репозитория через dev-контейнер и записаны уже в контейнерном виде: `docker compose run --rm dev pytest ...`, `docker compose run --rm dev npm --prefix frontend test -- --run ...`. После изменения зависимостей или Dockerfile — `docker compose build dev`; запуск приложения — `docker compose up --build app` (или `-d`).
+- `Dockerfile` многостадийный: `dev` и `runtime`. Runtime-образ не содержит Node и dev-зависимостей; SPA собирается в `node:22-bookworm-slim` и копируется как статические файлы. В dev-образе есть Python-зависимости, Node/npm, `gnupg`, `pinentry-curses`, `git`; Python venv лежит вне bind-mount (`/opt/venv`), frontend `node_modules` — в именованном volume.
+- На хосте не создаются `.venv`/`node_modules`; `config.json` не попадает в git и исходники, а хранится в volume `/data/config.json` (`0600`).
+- Исходный `.kmy` не изменяется; расшифрованные байты и XML живут только в памяти процесса, временные расшифрованные файлы не создаются. GPG-каталог хоста по умолчанию в контейнер не монтируется; при недоступности ключа в контейнере используется загрузка уже расшифрованного `.kmy`.
+- Никаких исходящих сетевых запросов во время работы приложения и внешних CDN/шрифтов/котировок.
 - Пароль/секретный ключ не сохраняется, не передаётся аргументом командной строки и не попадает в логи; ошибка `gpg` не логирует stderr с данными.
 - На диске постоянно хранится только `config.json` (`0600`): роли счетов по ID, параметры вкладов по ID, пользовательские настройки; без сумм, описаний операций и персональных данных.
 - Вся арифметика сумм, количеств, цен и курсов — точные `Fraction` из рациональных строк KMyMoney; округление только при сериализации/отображении.
@@ -33,12 +37,16 @@
 - **Устаревшая или отсутствующая котировка/курс:** as-of оценка не использует будущую цену; при отсутствии цены на дату позиция получает явный статус/предупреждение, а не нулевую или выдуманную стоимость.
 - **Переводы между портфелем и вкладом, валютные остатки и внешние потоки:** внутренний перевод не становится доходом/расходом ни в одном режиме; внешние потоки дают верные `C`/`W`, а валютный эффект не теряется.
 - **Граничные и пустые данные:** нет вкладов/дивидендов/цен, нулевые потоки, убыточный портфель, пустой диапазон дат и неизвестные типы операций не роняют API/UI и дают понятные сообщения.
+- **Docker-границы и сохраняемость:** порт опубликован только на `127.0.0.1`; конфиг переживает пересоздание контейнера в volume, но не лежит в исходниках; тесты и сборка работают в контейнере без хостовых Python/Node и без временных расшифрованных файлов на диске.
 
 ---
 
 ## File Structure
 
 ```text
+Dockerfile             # base/dev/runtime (+ frontend-builder в Task 12)
+docker-compose.yml     # app (127.0.0.1:8000, volume /data) + dev
+.dockerignore
 pyproject.toml
 backend/app/
   __init__.py
@@ -57,7 +65,7 @@ backend/app/
   passive_income.py  # факт, yield on cost, прогноз, календарь
   schemas.py         # Pydantic request/response
   api.py             # FastAPI routes и ошибки
-  main.py            # app factory, static SPA, localhost run
+  main.py            # app factory, static SPA, KMY_HOST/KMY_PORT run
 backend/tests/
   conftest.py
   fixtures/sample.kmy
@@ -87,17 +95,18 @@ frontend/
   src/App.test.tsx, pages/result.test.tsx, pages/passive-deposits-settings.test.tsx
 ```
 
-## Task 1: Project scaffold and exact rational primitives
+## Task 1: Dockerized project scaffold and exact rational primitives
 
 **Files:**
-- Create: `pyproject.toml`, `backend/app/__init__.py`, `backend/app/rational.py`, `backend/tests/test_rational.py`
-- Create: `backend/tests/conftest.py`
+- Create: `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `pyproject.toml`, `backend/app/__init__.py`, `backend/app/rational.py`, `backend/tests/test_rational.py`, `backend/tests/conftest.py`
 
 **Interfaces:**
 - Consumes: none.
-- Produces: `parse_fraction(text: str) -> Fraction`, `format_money(value: Fraction, digits: int = 2) -> str`, `parse_date(text: str) -> date`, `month_key(d: date) -> str`.
+- Produces: `parse_fraction(text: str) -> Fraction`, `format_money(value: Fraction, digits: int = 2) -> str`, `parse_date(text: str) -> date`, `month_key(d: date) -> str`; dev/runtime Docker images and `dev`/`app` Compose services.
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **Step 1: Write the failing test and container scaffold**
+
+Test:
 
 ```python
 from fractions import Fraction
@@ -115,25 +124,32 @@ def test_format_money_rounds_half_up_for_display():
     assert format_money(Fraction(-1, 8)) == "-0.13"
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+Minimal `Dockerfile` stages: `base` on `python:3.12-slim-bookworm` with `gnupg`, `pinentry-curses`, `tini`; `node` on `node:22-bookworm-slim`; `dev` on `base` copying Node/npm from `node`, installing `git` and Python dev deps into `/opt/venv` (`UV_PROJECT_ENVIRONMENT` not needed; use `pip install -e ".[dev]"`), with `PATH=/opt/venv/bin:$PATH`, workdir `/app`, unbuffered Python; `runtime` on `base` installing prod deps, non-root user, `/data` owned by that user, `CMD` for uvicorn (main service is added in Task 11; at this point the image builds but is not started). `docker-compose.yml`: `dev` builds target `dev`, mounts `.:/app`, `command: sleep infinity`, environment `KMY_DASHBOARD_CONFIG=/tmp/kmymoney-dev/config.json`; `app` builds target `runtime`, publishes only `127.0.0.1:8000:8000`, environment `KMY_HOST=0.0.0.0`, `KMY_PORT=8000`, `KMY_DASHBOARD_CONFIG=/data/config.json`, named volume `kmymoney_data:/data`. `.dockerignore` excludes `.git`, `.venv`, `node_modules`, `frontend/node_modules`, `frontend/dist`, caches, `config.json`, `*.kmy`, local data. `pyproject.toml` configures package discovery, pytest `testpaths = ["backend/tests"]`, runtime deps `fastapi`, `uvicorn[standard]`, `python-multipart`, `pydantic`, dev deps `pytest`, `httpx`.
 
-Run: `uv run pytest backend/tests/test_rational.py -v`
-Expected: FAIL with `ModuleNotFoundError` / function not defined.
+- [ ] **Step 2: Run test in dev container to verify it fails**
 
-- [ ] **Step 3: Implement minimal package and functions**
+Run: `docker compose build dev && docker compose run --rm dev pytest backend/tests/test_rational.py -v`
+Expected: image builds with all dependencies; test FAILS with `ModuleNotFoundError` / function not defined.
 
-`parse_fraction` splits on `/`, validates non-zero denominator, returns `Fraction(int(num), int(den))` (whole numbers return `Fraction(int(text))`). `parse_date` accepts ISO date prefix `YYYY-MM-DD`. `month_key` returns `YYYY-MM`. `format_money` uses integer half-away-from-zero rounding on hundredths. Add `backend/__init__.py` and `backend/tests/__init__.py` if needed by pytest; `pyproject.toml` configures package discovery, pytest `testpaths = ["backend/tests"]`, and dependencies `fastapi`, `uvicorn[standard]`, `python-multipart`, `pydantic`; dev `pytest`, `httpx`.
+- [ ] **Step 3: Implement minimal rational functions**
 
-- [ ] **Step 4: Run test to verify it passes**
+`parse_fraction` splits on `/`, validates non-zero denominator, returns `Fraction(int(num), int(den))` (whole numbers return `Fraction(int(text))`). `parse_date` accepts ISO date prefix `YYYY-MM-DD`. `month_key` returns `YYYY-MM`. `format_money` uses integer half-away-from-zero rounding on hundredths. Add `backend/__init__.py` and `backend/tests/__init__.py` if needed by pytest. Ensure `docker compose config` is valid and no source/dependency install is needed on the host.
 
-Run: `uv run pytest backend/tests/test_rational.py -v`
-Expected: PASS (2 tests).
+- [ ] **Step 4: Run test and container checks**
+
+Run:
+```bash
+docker compose run --rm dev pytest backend/tests/test_rational.py -v
+docker compose config
+docker compose run --rm dev sh -c 'python --version && node --version && npm --version && gpg --version | head -1'
+```
+Expected: PASS (2 tests); Compose config valid; Python/Node/npm/gpg versions print from inside the container.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add pyproject.toml backend/app backend/tests
-git commit -m "chore: scaffold backend and exact rational helpers"
+git add Dockerfile docker-compose.yml .dockerignore pyproject.toml backend/app backend/tests
+git commit -m "chore: add Dockerized scaffold and exact rational helpers"
 ```
 
 ## Task 2: Persistent config store with privacy guarantees
@@ -173,7 +189,7 @@ def test_config_roundtrip_is_private_and_0600(tmp_path):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `uv run pytest backend/tests/test_config_store.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_config_store.py -v`
 Expected: FAIL with missing module.
 
 - [ ] **Step 3: Implement `models.py` config types and `ConfigStore`**
@@ -182,7 +198,7 @@ Serialize `Fraction` rate as string `"16"` or `"12.5"`; ISO dates; atomic write 
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `uv run pytest backend/tests/test_config_store.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_config_store.py -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -227,7 +243,7 @@ Also assert `parse_kmy_xml(b"<KMYMONEY><FILEINFO/>...")` missing base currency y
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `uv run pytest backend/tests/test_kmy_xml.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_kmy_xml.py -v`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement parser**
@@ -236,7 +252,7 @@ Use `xml.etree.ElementTree.fromstring`; reject bytes containing `<!DOCTYPE`/`<!E
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `uv run pytest backend/tests/test_kmy_xml.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_kmy_xml.py -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -288,7 +304,7 @@ Also monkeypatch `Path.write_bytes`, `Path.write_text`, `tempfile.NamedTemporary
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `uv run pytest backend/tests/test_gpg_decrypt.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_gpg_decrypt.py -v`
 Expected: FAIL (module missing).
 
 - [ ] **Step 3: Implement `detect_source` and `decode_kmy`**
@@ -297,7 +313,7 @@ Expected: FAIL (module missing).
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `uv run pytest backend/tests/test_gpg_decrypt.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_gpg_decrypt.py -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -345,7 +361,7 @@ Also test repeated successful import does not accumulate rows, and `clear()` emp
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `uv run pytest backend/tests/test_session_store.py backend/tests/test_importer.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_session_store.py backend/tests/test_importer.py -v`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement schema, store, and importer**
@@ -354,7 +370,7 @@ Tables: `accounts`, `securities`, `currencies`, `price_pairs`, `prices`, `transa
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `uv run pytest backend/tests/test_session_store.py backend/tests/test_importer.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_session_store.py backend/tests/test_importer.py -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -397,7 +413,7 @@ Also test a discovered deposit is in `deposits`, `combined` is exact union, inva
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `uv run pytest backend/tests/test_roles.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_roles.py -v`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement role hints and resolution**
@@ -406,7 +422,7 @@ Expected: FAIL.
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `uv run pytest backend/tests/test_roles.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_roles.py -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -449,7 +465,7 @@ Also test same-date last price chosen (latest entry), duplicate dates determinis
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `uv run pytest backend/tests/test_price_book.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_price_book.py -v`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement as-of series index**
@@ -458,7 +474,7 @@ Build sorted arrays per pair key from `prices`. `security_quote`: use pair `(sec
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `uv run pytest backend/tests/test_price_book.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_price_book.py -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -512,7 +528,7 @@ Add tests: exact category classification of `Налог`, `Налоги`, `Ко�
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `uv run pytest backend/tests/test_ledger.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_ledger.py -v`
 Expected: FAIL (modules missing).
 
 - [ ] **Step 3: Implement classifier and ledger**
@@ -532,7 +548,7 @@ Ledger mechanics:
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `uv run pytest backend/tests/test_ledger.py backend/tests/test_session_store.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_ledger.py backend/tests/test_session_store.py -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -591,7 +607,7 @@ Add tests for period presets (`all` starts before first data; `current_year` use
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `uv run pytest backend/tests/test_result_engine.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_result_engine.py -v`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement engine**
@@ -600,7 +616,7 @@ Expected: FAIL.
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `uv run pytest backend/tests/test_result_engine.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_result_engine.py -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -643,7 +659,7 @@ Additional tests: forecast from full history despite no payments in trailing 12m
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `uv run pytest backend/tests/test_passive_income.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_passive_income.py -v`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement passive income engine**
@@ -662,7 +678,7 @@ Deposit forecast:
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `uv run pytest backend/tests/test_passive_income.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_passive_income.py -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -680,7 +696,7 @@ git commit -m "feat: add passive income facts, history forecast, yield on cost, 
 
 **Interfaces:**
 - Consumes: `ImportService`, `SessionStore`, `ConfigStore`, `RawFile`, roles, `PriceBook`, `ResultEngine`, `PassiveIncomeEngine`.
-- Produces: `AppState(config_path: Path | None = None)` holding one active in-memory session with a `threading.RLock`, methods `import_bytes`, `accounts_view`, `set_roles`, `deposits_view`, `save_deposit`, `delete_deposit`, `result`, `result_drilldown`, `passive_income`, `passive_drilldown`, `clear_session`, `reset_config`; `create_app(state: AppState | None = None) -> FastAPI`; `run() -> None` binding `127.0.0.1:8000`; JSON schemas in `schemas.py`. Money values are serialized as decimal strings with 2 fraction digits (exact math remains `Fraction` internally; rounding only at the API boundary); percentages/rates as strings; XIRR as float or null.
+- Produces: `AppState(config_path: Path | None = None)` holding one active in-memory session with a `threading.RLock`, methods `import_bytes`, `accounts_view`, `set_roles`, `deposits_view`, `save_deposit`, `delete_deposit`, `result`, `result_drilldown`, `passive_income`, `passive_drilldown`, `clear_session`, `reset_config`; `create_app(state: AppState | None = None) -> FastAPI`; `run() -> None` binding `KMY_HOST` (default `127.0.0.1`) and `KMY_PORT` (default `8000`); JSON schemas in `schemas.py`. Money values are serialized as decimal strings with 2 fraction digits (exact math remains `Fraction` internally; rounding only at the API boundary); percentages/rates as strings; XIRR as float or null.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -712,7 +728,7 @@ Additional API tests: GPG failure returns 400 with generic message and does not 
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `uv run pytest backend/tests/test_api.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_api.py -v`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement state, schemas, routes, static mounting**
@@ -728,11 +744,11 @@ Routes:
 - `GET /api/result` (`scope`, `preset=all|current_year|custom`, optional `start`,`end`) → computed summary serialized plus `yearly` rows from `engine.yearly(scope, window)`; `GET /api/result/drilldown` (same period params + `component`, optional `entity_id`) → `{rows, total}`.
 - `GET /api/passive-income` (`scope` default `combined`) → passive report; `GET /api/passive-income/drilldown` (`scope,start,end,kind?` where kind is `dividend|coupon|deposit_interest` or omitted for all, `entity_id?`) → rows/total.
 - `POST /api/session/clear`; `DELETE /api/config`.
-- Middleware sets `Cache-Control: no-store` for `/api`. Mount `frontend/dist` at `/` if present (SPA fallback `index.html`), never proxy external assets. Add CORS none (same-origin only). `run()` uses `uvicorn.run(create_app(), host="127.0.0.1", port=int(os.environ.get("KMY_PORT", "8000")))`. Default config path `KMY_DASHBOARD_CONFIG` or `~/.config/kmymoney-local-dashboard/config.json`.
+- Middleware sets `Cache-Control: no-store` for `/api`. Mount `frontend/dist` at `/` if present (SPA fallback `index.html`), never proxy external assets. Add CORS none (same-origin only). `run()` uses `uvicorn.run(create_app(), host=os.environ.get("KMY_HOST", "127.0.0.1"), port=int(os.environ.get("KMY_PORT", "8000")))`; Compose runtime sets `KMY_HOST=0.0.0.0` while publishing only `127.0.0.1:8000:8000`. Default config path `KMY_DASHBOARD_CONFIG` or `~/.config/kmymoney-local-dashboard/config.json` (Compose sets `/data/config.json`). Provide `if __name__ == "__main__": run()` so runtime `CMD ["tini","--","python","-m","backend.app.main"]` starts the server.
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `uv run pytest backend/tests/test_api.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_api.py -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -746,6 +762,7 @@ git commit -m "feat: expose localhost API with session, roles, deposits, and rep
 
 **Files:**
 - Create: `frontend/package.json`, `frontend/vite.config.ts`, `frontend/tsconfig.json`, `frontend/index.html`, `frontend/src/main.tsx`, `frontend/src/App.tsx`, `frontend/src/api.ts`, `frontend/src/types.ts`, `frontend/src/format.ts`, `frontend/src/components/AppShell.tsx`, `frontend/src/components/ScopeSwitch.tsx`, `frontend/src/pages/ImportPage.tsx`, `frontend/src/pages/ResultPage.tsx`, `frontend/src/pages/PassiveIncomePage.tsx`, `frontend/src/pages/DepositsPage.tsx`, `frontend/src/pages/SettingsPage.tsx`, `frontend/src/test/setup.ts`, `frontend/src/App.test.tsx`
+- Modify: `Dockerfile`, `docker-compose.yml`, `.dockerignore` (frontend build/dev dependencies in image)
 
 **Interfaces:**
 - Consumes: Task 11 HTTP API contracts (`/api/status`, `/api/import`, `/api/accounts`, `/api/accounts/roles`, `/api/result`, `/api/result/drilldown`, `/api/passive-income`, `/api/passive-income/drilldown`, `/api/deposits`, `/api/deposits/{id}`, `/api/session/clear`, `/api/config`).
@@ -775,24 +792,30 @@ it("shows shell and keeps the selected scope across Result and Passive pages", a
 
 Also test `ApiError` surfaces server detail, `formatMoney("1234.50")` renders `1 234,50 ₽` (non-breaking/regular space tolerated), `formatPercent` handles null as `—`, setup loads `@testing-library/jest-dom`; `npm run build` succeeds with no external URLs in built assets (test/grep in task 15).
 
+Add the `frontend-builder` stage (`node:22-bookworm-slim`, `npm ci`, `npm run build`) and copy `dist` into runtime `/app/frontend/dist`; in `dev`, run `npm --prefix frontend ci` so dependencies live in the image; add named volume `frontend_node_modules:/app/frontend/node_modules` to `dev` so the bind mount does not hide installed modules. Generate the lockfile without host Node: `docker run --rm -v "$PWD/frontend:/work" -w /work node:22-bookworm-slim npm install --package-lock-only`; commit `frontend/package-lock.json`.
+
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd frontend && npm install && npm test -- --run src/App.test.tsx`
-Expected: FAIL (files missing).
+Run: `docker compose build dev && docker compose run --rm dev npm --prefix frontend test -- --run src/App.test.tsx`
+Expected: image builds with npm dependencies; test FAILS (files missing).
 
 - [ ] **Step 3: Implement scaffold, API client, types, shell, ScopeSwitch, App**
 
-`package.json`: dependencies `react`, `react-dom`, `recharts`; devDependencies `vite`, `@vitejs/plugin-react`, `typescript`, `vitest`, `jsdom`, `@testing-library/react`, `@testing-library/jest-dom`, `@testing-library/user-event`; scripts `dev`, `build` (`tsc -b && vite build`), `test` (`vitest`). `vite.config.ts`: react plugin, server host `127.0.0.1`, proxy `/api` → `http://127.0.0.1:8000`, build `outDir: "dist"`, test `environment: "jsdom"`, `setupFiles: "./src/test/setup.ts"`. No CDN links in `index.html`. `api.ts` small fetch wrapper checks `response.ok`, parses JSON, rethrows `ApiError`; `importFile` uses `FormData` field `"file"`. `types.ts` mirrors Task 11 DTOs with money fields typed `string`, `xirr: number | null`. `App.tsx`: initial status load via `api.status()`; loading/error states with readable Russian messages; page default `"import"` when not loaded, otherwise preserve selected page; scope state default `"portfolio"`; render `AppShell` with appropriate page (placeholder headings now). `ScopeSwitch` uses a three-button segmented control with `aria-pressed`; labels immutable. `AppShell` renders nav items as `role="tab"` with `aria-selected` (avoiding duplicate accessible names with the scope buttons) and, when loaded and page is `result`/`passive`, renders `ScopeSwitch`. Pages accept `{ scope, onScopeChange, reload }` and placeholders simply display title.
+`package.json`: dependencies `react`, `react-dom`, `recharts`; devDependencies `vite`, `@vitejs/plugin-react`, `typescript`, `vitest`, `jsdom`, `@testing-library/react`, `@testing-library/jest-dom`, `@testing-library/user-event`; scripts `dev`, `build` (`tsc -b && vite build`), `test` (`vitest`). All installs happen via `docker compose build dev`; never run `npm install` on the host and never commit `node_modules`. `vite.config.ts`: react plugin, server host `0.0.0.0`, proxy `/api` → `http://127.0.0.1:8000`, build `outDir: "dist"`, test `environment: "jsdom"`, `setupFiles: "./src/test/setup.ts"`. No CDN links in `index.html`. `api.ts` small fetch wrapper checks `response.ok`, parses JSON, rethrows `ApiError`; `importFile` uses `FormData` field `"file"`. `types.ts` mirrors Task 11 DTOs with money fields typed `string`, `xirr: number | null`. `App.tsx`: initial status load via `api.status()`; loading/error states with readable Russian messages; page default `"import"` when not loaded, otherwise preserve selected page; scope state default `"portfolio"`; render `AppShell` with appropriate page (placeholder headings now). `ScopeSwitch` uses a three-button segmented control with `aria-pressed`; labels immutable. `AppShell` renders nav items as `role="tab"` with `aria-selected` (avoiding duplicate accessible names with the scope buttons) and, when loaded and page is `result`/`passive`, renders `ScopeSwitch`. Pages accept `{ scope, onScopeChange, reload }` and placeholders simply display title.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [ ] **Step 4: Run test and runtime build to verify it passes**
 
-Run: `cd frontend && npm test -- --run src/App.test.tsx`
-Expected: PASS.
+Run:
+```bash
+docker compose run --rm dev npm --prefix frontend test -- --run src/App.test.tsx
+docker compose build app
+```
+Expected: PASS; runtime image builds with SPA static files baked in; `frontend/node_modules` is not created in the repository working tree.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add frontend
+git add Dockerfile docker-compose.yml .dockerignore frontend
 git commit -m "feat: scaffold local SPA shell, API client, and report scope switch"
 ```
 
@@ -845,7 +868,7 @@ Additional tests: import error from `ApiError` displays its message and keeps pr
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd frontend && npm test -- --run src/pages/result.test.tsx`
+Run: `docker compose run --rm dev npm --prefix frontend test -- --run src/pages/result.test.tsx`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement Import and Result UI**
@@ -856,7 +879,7 @@ Expected: FAIL.
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd frontend && npm test -- --run src/pages/result.test.tsx`
+Run: `docker compose run --rm dev npm --prefix frontend test -- --run src/pages/result.test.tsx`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -909,7 +932,7 @@ Additional tests: scope switch triggers new `api.passiveIncome` call; no-history
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd frontend && npm test -- --run src/pages/passive-deposits-settings.test.tsx`
+Run: `docker compose run --rm dev npm --prefix frontend test -- --run src/pages/passive-deposits-settings.test.tsx`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement Passive/Deposits/Settings UI**
@@ -918,7 +941,7 @@ Expected: FAIL.
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd frontend && npm test -- --run src/pages/passive-deposits-settings.test.tsx`
+Run: `docker compose run --rm dev npm --prefix frontend test -- --run src/pages/passive-deposits-settings.test.tsx`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -932,8 +955,8 @@ git commit -m "feat: add passive income, deposits, and settings screens"
 
 **Files:**
 - Create: `backend/tests/test_acceptance.py`, `scripts/import_check.py`, `README.md`, `.gitignore`
-- Modify: `backend/app/api.py` / `backend/app/result_engine.py` if needed for empty-file guards; `pyproject.toml` if adding a script entry
-- Add generated lockfiles `uv.lock` and `frontend/package-lock.json` if present after install
+- Modify: `backend/app/api.py` / `backend/app/result_engine.py` if needed for empty-file guards; `docker-compose.yml` (healthcheck); `pyproject.toml` if adding a script entry
+- Add generated `frontend/package-lock.json` (committed); no host `node_modules` or `.venv`
 
 **Interfaces:**
 - Consumes: all prior tasks.
@@ -978,26 +1001,37 @@ Also test a minimal empty/zero-transaction file and a fixture with no deposits/n
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `uv run pytest backend/tests/test_acceptance.py -v`
+Run: `docker compose run --rm dev pytest backend/tests/test_acceptance.py -v`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement acceptance guard, CLI checker, and README**
 
-Add empty-file guard where needed: if parsed file has no transactions/dates, import still succeeds with warnings; result/passive endpoints return empty structures with readable warnings and `null` figures rather than crashing (keep 409 only for no session imported). `scripts/import_check.py` builds `SessionStore`/report and role hints, prints `format`, `base_currency`, period, counts, action counts, role counts, warning lines, and portfolio result components (`—` if incomplete); never writes decoded bytes/config. README documents exact local setup, commands, first-version exclusions, privacy guarantees (`127.0.0.1`, only `config.json` 0600, no network/CDN), manual real-file verification (use local GPG pinentry for encrypted `.kmy` or upload decrypted fallback; verify source checksum; compare 320 accounts / 87 securities / 32 791 transactions / 68 305 splits / RUB on the known sample), and test commands. `.gitignore` excludes `.venv/`, `__pycache__/`, `.pytest_cache/`, `node_modules/`, `frontend/dist/`, `config.json`, `.env`.
+Add empty-file guard where needed: if parsed file has no transactions/dates, import still succeeds with warnings; result/passive endpoints return empty structures with readable warnings and `null` figures rather than crashing (keep 409 only for no session imported). `scripts/import_check.py` builds `SessionStore`/report and role hints, prints `format`, `base_currency`, period, counts, action counts, role counts, warning lines, and portfolio result components (`—` if incomplete); never writes decoded bytes/config. Add a Compose `healthcheck` for `app` using Python `urllib` against `http://127.0.0.1:8000/api/status` (no `curl` dependency in runtime image).
 
-- [ ] **Step 4: Run all verification**
+README documents Docker-only setup and commands (`docker compose build`, `docker compose up -d app`, tests via `docker compose run --rm dev ...`, checker via `docker compose run --rm -v "$(realpath <file>):/input.kmy:ro" dev python scripts/import_check.py /input.kmy`), first-version exclusions, privacy guarantees (published only on `127.0.0.1:8000`, config only `/data/config.json` 0600 in named volume, no network/CDN in runtime), manual real-file verification (decrypt via `gpg` inside container if key available or upload already decrypted `.kmy`; verify source checksum; compare 320 accounts / 87 securities / 32 791 transactions / 68 305 splits / RUB on the known sample), and the rule that no host Python/Node install is needed. `.gitignore` excludes `.venv/`, `__pycache__/`, `.pytest_cache/`, `node_modules/`, `frontend/node_modules/`, `frontend/dist/`, `config.json`, `data/`, `.env`.
+
+- [ ] **Step 4: Run all verification inside Docker**
 
 Run:
 ```bash
-uv run pytest -v
-cd frontend && npm test -- --run && npm run build
-cd .. && uv run python scripts/import_check.py <path-to-decrypted-or-encrypted.kmy>
+docker compose build
+docker compose run --rm dev pytest -v
+docker compose run --rm dev npm --prefix frontend test -- --run
+docker compose run --rm dev npm --prefix frontend run build
+docker compose up -d --build app
+curl -fsS http://127.0.0.1:8000/api/status
+docker compose port app 8000
+docker compose run --rm app python -c "from backend.app.config_store import ConfigStore; from backend.app.models import AppConfig, AccountRole; ConfigStore('/data/config.json').save(AppConfig(roles={'A1': AccountRole.DEPOSIT.value}))"
+docker compose run --rm app stat -c '%a' /data/config.json
+docker compose run --rm app python -c "from backend.app.config_store import ConfigStore; assert ConfigStore('/data/config.json').load().roles['A1'] == 'deposit'"
+docker compose run --rm app rm /data/config.json
+docker compose down
 ```
-Expected: backend tests pass, frontend tests pass, build succeeds, checker prints counts/warnings without writing files. Inspect `frontend/dist` for external URLs (only `www.w3.org` SVG namespace allowed; no CDN/Google Fonts/unpkg). Confirm `git status --short` shows only intended files.
+Expected: full backend and frontend test suites pass inside containers; SPA build succeeds; `curl` returns JSON status; `docker compose port app 8000` starts with `127.0.0.1:`; config saved in the named volume with mode `600` and survives container replacement; host repo contains no `node_modules`/`.venv`; inspecting built JS shows no external URLs (only `www.w3.org` SVG namespace allowed; no CDN/Google Fonts/unpkg); `git status --short` shows only intended files.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add backend/tests/test_acceptance.py scripts/import_check.py README.md .gitignore uv.lock frontend/package-lock.json
-git commit -m "test: add end-to-end acceptance checks and local usage docs"
+git add backend/tests/test_acceptance.py scripts/import_check.py README.md .gitignore docker-compose.yml frontend/package-lock.json
+git commit -m "test: add end-to-end acceptance checks and Docker usage docs"
 ```
