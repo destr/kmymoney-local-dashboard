@@ -300,6 +300,21 @@ class ResultEngine:
         entries: dict[tuple[str, str], dict[str, Fraction]] = {}
         order: list[tuple[str, str]] = []
 
+        def ensure(key: tuple[str, str]) -> None:
+            if key not in entries:
+                entries[key] = {
+                    field: Fraction(0) for field in _POSITION_COMPONENTS
+                }
+                order.append(key)
+
+        # Enumerate all held positions even when they produced no component rows.
+        held_keys: list[tuple[str, str]] = list(ledger.entity_v_start)
+        held_keys.extend(
+            key for key in ledger.entity_v_end if key not in ledger.entity_v_start
+        )
+        for key in held_keys:
+            ensure(key)
+
         for component in LEDGER_COMPONENT_KEYS:
             field_name = _COMPONENT_FIELD[component]
             for row in ledger.component_rows.get(component, []):
@@ -309,11 +324,7 @@ class ResultEngine:
                     entity_type = "other"
                     entity_id = "other"
                 key = (entity_type, entity_id)
-                if key not in entries:
-                    entries[key] = {
-                        field: Fraction(0) for field in _POSITION_COMPONENTS
-                    }
-                    order.append(key)
+                ensure(key)
                 entries[key][field_name] += row.amount
 
         positions: list[PositionRow] = []
@@ -328,13 +339,21 @@ class ResultEngine:
                 if absolute_result is not None and absolute_result != 0
                 else None
             )
+            if key in ledger.entity_v_start:
+                v_start = ledger.entity_v_start[key]
+            else:
+                v_start = Fraction(0)
+            if key in ledger.entity_v_end:
+                v_end = ledger.entity_v_end[key]
+            else:
+                v_end = Fraction(0)
             positions.append(
                 PositionRow(
                     entity_id=entity_id,
                     entity_type=entity_type,
                     name=self._entity_name(entity_type, entity_id),
-                    v_start=Fraction(0),
-                    v_end=Fraction(0),
+                    v_start=v_start,
+                    v_end=v_end,
                     dividends=values["dividends"],
                     deposit_interest=values["deposit_interest"],
                     realized_pnl=values["realized_pnl"],
@@ -370,8 +389,8 @@ class ResultEngine:
                         entity_id=_RESIDUAL_ENTITY[1],
                         entity_type=_RESIDUAL_ENTITY[0],
                         name=self._entity_name(*_RESIDUAL_ENTITY),
-                        v_start=Fraction(0),
-                        v_end=Fraction(0),
+                        v_start=None,
+                        v_end=None,
                         dividends=Fraction(0),
                         deposit_interest=Fraction(0),
                         realized_pnl=Fraction(0),

@@ -591,6 +591,50 @@ def test_fifo_subperiod_uses_start_snapshot_and_interval_realized():
         assert sum((r.amount for r in res.component_rows[name]), Fraction(0)) == amount
 
 
+def test_entity_snapshots_expose_per_entity_start_and_end_values():
+    raw, roles = _fifo_raw()
+    res = _run(raw, roles, start_exclusive=date(2026, 2, 28))
+    assert res.entity_v_start == {
+        ("security", "E2"): Fraction(112125),
+        ("account", "A_CASH"): Fraction(-95750),
+    }
+    assert res.entity_v_end == {
+        ("security", "E2"): Fraction(31500),
+        ("account", "A_CASH"): Fraction(13450),
+    }
+    assert (
+        sum(v for v in res.entity_v_start.values() if v is not None)
+        == res.v_start
+    )
+    assert sum(v for v in res.entity_v_end.values() if v is not None) == res.v_end
+
+
+def test_entity_snapshot_marks_unvalued_entity_none():
+    raw = _raw(
+        (
+            _account("A_SEC", "15", "E1 Shares", currency="E1"),
+            _account("A_CASH", "1", "Cash"),
+        ),
+        securities=(_security("E1"),),
+        transactions=(
+            _tx(
+                "T_BUY",
+                date(2026, 1, 10),
+                (
+                    _split(
+                        "S1", "A_SEC", Fraction(1000), Fraction(10), Fraction(100), "Buy"
+                    ),
+                    _split("S2", "A_CASH", Fraction(-1000), Fraction(-1000)),
+                ),
+            ),
+        ),
+    )
+    res = _run(raw, _portfolio_roles("A_SEC", "A_CASH"))
+    assert res.v_end is None
+    assert res.entity_v_end[("security", "E1")] is None
+    assert res.entity_v_end[("account", "A_CASH")] == Fraction(-1000)
+
+
 def test_missing_price_at_end_gives_none_and_warning_without_future_price():
     raw = _raw(
         (

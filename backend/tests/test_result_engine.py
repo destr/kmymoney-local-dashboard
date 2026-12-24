@@ -245,10 +245,122 @@ def test_absolute_result_decomposition_and_drilldown_reconcile(ledger_fixture):
     assert position.unrealized_pnl == 100
     assert position.result == 874
     assert position.share_of_result == 1
+    assert position.v_start == 0
+    assert position.v_end == 1100
     residual = next(p for p in res.positions if p.entity_id == "other")
     assert residual.entity_type == "other"
     assert residual.result == 0
     assert residual.share_of_result == 0
+    assert residual.v_start is None
+    assert residual.v_end is None
+
+
+def test_held_security_without_component_rows_appears_with_exact_valuations():
+    raw = _raw(
+        (
+            _account("A_SEC", "15", "E1 Shares", currency="E1"),
+            _account("A_CASH", "1", "Cash"),
+            _account("A_EXT", "1", "External Bank"),
+        ),
+        securities=(_security("E1"),),
+        prices=(
+            _price_pair(
+                "E1",
+                "RUB",
+                (date(2026, 1, 10), Fraction(100)),
+                (date(2026, 12, 23), Fraction(100)),
+            ),
+        ),
+        transactions=(
+            _tx(
+                "T_CONTRIB",
+                date(2026, 1, 5),
+                (
+                    _split("S1", "A_EXT", Fraction(-1000), Fraction(-1000)),
+                    _split("S2", "A_CASH", Fraction(1000), Fraction(1000)),
+                ),
+            ),
+            _tx(
+                "T_BUY",
+                date(2026, 1, 10),
+                (
+                    _split(
+                        "S1", "A_SEC", Fraction(1000), Fraction(10), Fraction(100), "Buy"
+                    ),
+                    _split("S2", "A_CASH", Fraction(-1000), Fraction(-1000)),
+                ),
+            ),
+        ),
+    )
+    roles = {
+        "A_SEC": AccountRole.PORTFOLIO,
+        "A_CASH": AccountRole.PORTFOLIO,
+        "A_EXT": AccountRole.OTHER,
+    }
+    eng = ResultEngine(raw, roles, PriceBook.from_raw(raw))
+
+    win_all = resolve_period(raw.data_min, raw.data_max, "all")
+    all_res = eng.compute("portfolio", win_all)
+    assert all_res.absolute_result == 0
+    assert all(all_res.components[key] == 0 for key in all_res.components)
+    assert all(
+        eng.drilldown("portfolio", win_all, key) == []
+        for key in (
+            "dividends",
+            "deposit_interest",
+            "realized_pnl",
+            "unrealized_pnl",
+            "fx_effect",
+            "other_income",
+            "fees",
+            "taxes",
+        )
+    )
+    sec = next(p for p in all_res.positions if p.entity_id == "E1")
+    assert sec.entity_type == "security"
+    assert sec.v_start == 0
+    assert sec.v_end == 1000
+    assert sec.result == 0
+
+    win_custom = resolve_period(
+        raw.data_min,
+        raw.data_max,
+        "custom",
+        start=date(2026, 2, 1),
+        end=date(2026, 12, 23),
+    )
+    custom = eng.compute("portfolio", win_custom)
+    sec_custom = next(p for p in custom.positions if p.entity_id == "E1")
+    assert sec_custom.v_start == 1000
+    assert sec_custom.v_end == 1000
+    assert custom.v_start == 1000
+    assert custom.v_end == 1000
+    assert sum(
+        p.v_start for p in custom.positions if p.v_start is not None
+    ) == custom.v_start
+    assert sum(
+        p.v_end for p in custom.positions if p.v_end is not None
+    ) == custom.v_end
+    assert sum(p.result for p in custom.positions) == custom.absolute_result
+
+
+def test_position_valuations_match_holdings_and_total(ledger_fixture):
+    eng = _engine(ledger_fixture)
+    win = resolve_period(
+        ledger_fixture.raw.data_min, ledger_fixture.raw.data_max, "all"
+    )
+    res = eng.compute("portfolio", win)
+    by_key = {(p.entity_type, p.entity_id): p for p in res.positions}
+    security = by_key[("security", "E1")]
+    cash = by_key[("account", "A_CASH")]
+    assert security.v_start == 0
+    assert security.v_end == 1100
+    assert cash.v_start == 0
+    assert cash.v_end == -10226
+    assert security.v_end + cash.v_end == res.v_end
+    assert sum(p.v_start for p in res.positions if p.v_start is not None) == res.v_start
+    assert sum(p.v_end for p in res.positions if p.v_end is not None) == res.v_end
+    assert sum(p.result for p in res.positions) == res.absolute_result
 
 
 def test_combined_result_equals_portfolio_plus_deposits(transfer_fixture):
@@ -400,6 +512,13 @@ def test_missing_valuation_returns_none_with_warning():
     assert any("valuation" in w.lower() or "unvalued" in w.lower() for w in res.warnings)
     assert eng.drilldown("portfolio", win, "unexplained") == []
     assert eng.drilldown("portfolio", win, "unrealized_pnl") == []
+    by_key = {(p.entity_type, p.entity_id): p for p in res.positions}
+    security = by_key[("security", "E1")]
+    assert security.v_start == 0
+    assert security.v_end is None
+    assert security.share_of_result is None
+    cash = by_key[("account", "A_CASH")]
+    assert cash.v_end == -1000
 
 
 def test_stale_price_warning_is_propagated():
@@ -605,11 +724,16 @@ def test_unexplained_residual_is_explicit_and_drillable():
     assert sum(r.amount for r in residual_rows) == 10
     assert eng.drilldown("portfolio", win, "unexplained", entity_id="E1") == []
 
-    assert len(res.positions) == 1
-    other = res.positions[0]
-    assert other.entity_id == "other"
-    assert other.entity_type == "other"
+    by_key = {(p.entity_type, p.entity_id): p for p in res.positions}
+    assert set(by_key) == {("account", "A_CASH"), ("other", "other")}
+    cash = by_key[("account", "A_CASH")]
+    assert cash.v_start == 0
+    assert cash.v_end == 10
+    assert cash.result == 0
+    other = by_key[("other", "other")]
     assert other.other == 10
+    assert other.v_start is None
+    assert other.v_end is None
     assert other.result == 10
     assert sum(p.result for p in res.positions) == 10
 
@@ -856,3 +980,7 @@ def test_missing_start_valuation_returns_none_with_warning():
     assert res.absolute_result is None
     assert res.xirr is None
     assert any("valuation" in w.lower() or "unvalued" in w.lower() for w in res.warnings)
+    security = next(p for p in res.positions if p.entity_id == "E1")
+    assert security.v_start is None
+    assert security.v_end == 1200
+    assert security.share_of_result is None

@@ -879,6 +879,7 @@ def calculate_ledger(
         list[ComponentRow],
         list[ComponentRow],
         bool,
+        dict[tuple[str, str], Fraction | None],
     ]:
         total = Fraction(0)
         complete = True
@@ -886,6 +887,17 @@ def calculate_ledger(
         fx_gain = Fraction(0)
         price_rows: list[ComponentRow] = []
         fx_rows: list[ComponentRow] = []
+        entity_values: dict[tuple[str, str], Fraction | None] = {}
+        unavailable_entities: set[tuple[str, str]] = set()
+
+        def add_entity_value(key: tuple[str, str], value: Fraction) -> None:
+            if key in unavailable_entities:
+                return
+            entity_values[key] = entity_values.get(key, Fraction(0)) + value
+
+        def mark_entity_unavailable(key: tuple[str, str]) -> None:
+            unavailable_entities.add(key)
+            entity_values[key] = None
 
         for (account_id, security_id), lots in security_lot_map.items():
             active = [lot for lot in lots if lot.qty != 0]
@@ -893,6 +905,7 @@ def calculate_ledger(
                 continue
             account = accounts.get(account_id)
             account_name = account.name if account is not None else account_id
+            entity_key = ("security", security_id)
             security = securities.get(security_id)
             if security is None:
                 warn(
@@ -900,6 +913,7 @@ def calculate_ledger(
                     f"({account_name}) on {on_date.isoformat()}; position is unvalued"
                 )
                 complete = False
+                mark_entity_unavailable(entity_key)
                 continue
             price_quote = price_book.security_quote(security, on_date)
             if price_quote is None:
@@ -909,6 +923,7 @@ def calculate_ledger(
                     f"position is unvalued"
                 )
                 complete = False
+                mark_entity_unavailable(entity_key)
                 continue
             trading_currency = security.trading_currency or base_currency
             fx_quote = price_book.fx_quote(trading_currency, on_date)
@@ -919,6 +934,7 @@ def calculate_ledger(
                     f"{on_date.isoformat()}; position is unvalued"
                 )
                 complete = False
+                mark_entity_unavailable(entity_key)
                 continue
             if is_end:
                 if price_book.stale(price_quote):
@@ -935,7 +951,9 @@ def calculate_ledger(
                         f"{price_book.as_of.isoformat()})"
                     )
             total_qty = sum((lot.qty for lot in active), Fraction(0))
-            total += total_qty * price_quote.value * fx_quote.value
+            position_value = total_qty * price_quote.value * fx_quote.value
+            total += position_value
+            add_entity_value(entity_key, position_value)
             for lot in active:
                 price_gain_piece = (
                     lot.qty * (price_quote.value - lot.price_ccy) * lot.fx_buy
@@ -991,6 +1009,7 @@ def calculate_ledger(
             account = accounts.get(account_id)
             account_name = account.name if account is not None else account_id
             entity_type = _asset_entity_type(account, roles)
+            entity_key = (entity_type, account_id)
             fx_quote = price_book.fx_quote(currency, on_date)
             if fx_quote is None:
                 warn(
@@ -998,6 +1017,7 @@ def calculate_ledger(
                     f"({account_name}) on {on_date.isoformat()}; position is unvalued"
                 )
                 complete = False
+                mark_entity_unavailable(entity_key)
                 continue
             if is_end and price_book.stale(fx_quote):
                 warn(
@@ -1006,7 +1026,9 @@ def calculate_ledger(
                     f"(as of {price_book.as_of.isoformat()})"
                 )
             total_qty = sum((lot.qty for lot in active), Fraction(0))
-            total += total_qty * fx_quote.value
+            position_value = total_qty * fx_quote.value
+            total += position_value
+            add_entity_value(entity_key, position_value)
             for lot in active:
                 fx_piece = lot.qty * (fx_quote.value - lot.fx_buy)
                 fx_gain += fx_piece
@@ -1036,6 +1058,7 @@ def calculate_ledger(
             price_rows,
             fx_rows,
             complete,
+            entity_values,
         )
 
     if start_exclusive is None:
@@ -1044,6 +1067,7 @@ def calculate_ledger(
         start_fx_gain = Fraction(0)
         start_price_rows: list[ComponentRow] = []
         start_fx_rows: list[ComponentRow] = []
+        start_entity_values: dict[tuple[str, str], Fraction | None] = {}
     else:
         (
             v_start_raw,
@@ -1052,6 +1076,7 @@ def calculate_ledger(
             start_price_rows,
             start_fx_rows,
             start_complete,
+            start_entity_values,
         ) = snapshot(
             start_security_lots,
             start_cash_lots,
@@ -1067,6 +1092,7 @@ def calculate_ledger(
         end_price_rows,
         end_fx_rows,
         end_complete,
+        end_entity_values,
     ) = snapshot(end_security_lots, end_cash_lots, end, is_end=True)
     v_end = v_end_raw if end_complete and not incomplete_end else None
 
@@ -1113,6 +1139,8 @@ def calculate_ledger(
         components=components,
         component_rows=component_rows,
         warnings=warnings,
+        entity_v_start=start_entity_values,
+        entity_v_end=end_entity_values,
     )
 
 

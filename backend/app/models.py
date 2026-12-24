@@ -211,6 +211,12 @@ class LedgerResult:
     components: dict[str, Fraction]
     component_rows: dict[str, list[ComponentRow]]
     warnings: list[str]
+    entity_v_start: dict[tuple[str, str], Fraction | None] = field(
+        default_factory=dict
+    )
+    entity_v_end: dict[tuple[str, str], Fraction | None] = field(
+        default_factory=dict
+    )
 
 
 @dataclass(frozen=True)
@@ -226,8 +232,8 @@ class PositionRow:
     entity_id: str
     entity_type: str
     name: str
-    v_start: Fraction
-    v_end: Fraction
+    v_start: Fraction | None
+    v_end: Fraction | None
     dividends: Fraction
     deposit_interest: Fraction
     realized_pnl: Fraction
