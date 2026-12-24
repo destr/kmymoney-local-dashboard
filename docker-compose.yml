@@ -5,6 +5,7 @@ services:
       target: dev
     volumes:
       - .:/app
+      - frontend_node_modules:/app/frontend/node_modules
     command: sleep infinity
     environment:
       KMY_DASHBOARD_CONFIG: /tmp/kmymoney-dev/config.json
@@ -24,3 +25,4 @@ services:
 
 volumes:
   kmymoney_data:
+  frontend_node_modules:
