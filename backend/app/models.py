@@ -119,6 +119,15 @@ class RawFile:
     warnings: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class Quote:
+    kind: Literal["price", "fx"]
+    key: str
+    value: Fraction
+    date: date
+    source: str
+
+
 @dataclass
 class ImportReport:
     source_format: SourceFormat
