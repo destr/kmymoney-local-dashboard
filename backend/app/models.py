@@ -16,6 +16,7 @@ class AccountRole(StrEnum):
 
 
 DepositFrequency = Literal["monthly", "quarterly", "semiannual", "end"]
+SourceFormat = Literal["xml", "pgp"]
 
 
 @dataclass
