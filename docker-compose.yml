@@ -22,6 +22,16 @@ services:
       KMY_DASHBOARD_CONFIG: /data/config.json
     volumes:
       - kmymoney_data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/status', timeout=2)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
 volumes:
   kmymoney_data:

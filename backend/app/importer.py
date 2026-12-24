@@ -30,6 +30,10 @@ class ImportService:
             "base currency" in warning.lower() for warning in warnings
         ):
             warnings.append("Missing base currency in KEYVALUEPAIRS")
+        if not raw.transactions:
+            warnings.append("No transactions found in file")
+        if raw.data_min is None and raw.data_max is None:
+            warnings.append("No dated transactions or prices found in file")
 
         action_counts: Counter[str] = Counter()
         unknown_actions: Counter[str] = Counter()
