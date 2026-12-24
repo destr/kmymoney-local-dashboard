@@ -211,3 +211,57 @@ class LedgerResult:
     components: dict[str, Fraction]
     component_rows: dict[str, list[ComponentRow]]
     warnings: list[str]
+
+
+@dataclass(frozen=True)
+class PeriodWindow:
+    start_exclusive: date | None
+    end: date
+    start_label: date | None
+    end_requested: date | None
+
+
+@dataclass
+class PositionRow:
+    entity_id: str
+    entity_type: str
+    name: str
+    v_start: Fraction
+    v_end: Fraction
+    dividends: Fraction
+    deposit_interest: Fraction
+    realized_pnl: Fraction
+    unrealized_pnl: Fraction
+    fx_effect: Fraction
+    fees: Fraction
+    taxes: Fraction
+    other: Fraction
+    result: Fraction
+    share_of_result: Fraction | None
+
+
+@dataclass
+class ResultSummary:
+    scope: ScopeMode
+    window: PeriodWindow
+    v_start: Fraction | None
+    v_end: Fraction | None
+    contributions: Fraction
+    withdrawals: Fraction
+    absolute_result: Fraction | None
+    xirr: float | None
+    components: dict[str, Fraction | None]
+    positions: list[PositionRow]
+    warnings: list[str]
+
+
+@dataclass
+class PeriodRow:
+    period_start: date
+    period_end: date
+    v_start: Fraction | None
+    v_end: Fraction | None
+    contributions: Fraction
+    withdrawals: Fraction
+    result: Fraction | None
+    xirr: float | None
