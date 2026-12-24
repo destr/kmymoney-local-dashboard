@@ -24,11 +24,13 @@ export function componentLabel(component: ResultComponent): string {
 
 export interface DecompositionCardsProps {
   components: Record<string, string | null>;
+  currency?: string;
   onSelect: (component: ResultComponent) => void;
 }
 
 export function DecompositionCards({
   components,
+  currency = "RUB",
   onSelect,
 }: DecompositionCardsProps) {
   return (
@@ -39,7 +41,7 @@ export function DecompositionCards({
       <h3 id="decomposition-heading">Разложение результата</h3>
       <div className="decomposition-grid">
         {RESULT_COMPONENTS.map(({ key, label }) => {
-          const value = formatSignedMoney(components?.[key] ?? null);
+          const value = formatSignedMoney(components?.[key] ?? null, currency);
           return (
             <button
               key={key}

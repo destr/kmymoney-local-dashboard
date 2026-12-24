@@ -138,6 +138,44 @@ describe("App shell", () => {
     );
     expect(screen.getByRole("button", { name: "Портфель" })).toBeInTheDocument();
   });
+
+  it("passes the base currency from status into report pages", async () => {
+    mockApi.status.mockResolvedValue({
+      loaded: true,
+      report: { base_currency: "USD", counts: {}, warnings: [] },
+      data_min: "2024-01-01",
+      data_max: "2026-12-23",
+      base_currency: "USD",
+    });
+    mockApi.accounts.mockResolvedValue({ accounts: [], warnings: [] });
+    mockApi.result.mockResolvedValue({
+      scope: "portfolio",
+      start: null,
+      end: "2026-12-23",
+      window: {
+        start_exclusive: null,
+        end: "2026-12-23",
+        start_label: null,
+        end_requested: null,
+      },
+      v_start: null,
+      v_end: "100.00",
+      contributions: "0.00",
+      withdrawals: "0.00",
+      absolute_result: "40.00",
+      xirr: null,
+      components: {},
+      positions: [],
+      yearly: [],
+      warnings: [],
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Результат" }));
+    expect(await screen.findByText("100,00 USD")).toBeInTheDocument();
+    expect(screen.getByText("40,00 USD")).toBeInTheDocument();
+    expect(screen.queryByText(/₽/)).not.toBeInTheDocument();
+  });
 });
 
 describe("format helpers", () => {

@@ -36,29 +36,48 @@ function customPeriodError(start: string, end: string): string | null {
   return null;
 }
 
-function ResultCards({ result }: { result: ResultResponse }) {
+function resultKeyFor(
+  scope: Scope,
+  preset: PeriodPreset,
+  start: string,
+  end: string,
+): string {
+  return preset === "custom"
+    ? `${scope}|${preset}|${start}|${end}`
+    : `${scope}|${preset}`;
+}
+
+function ResultCards({
+  result,
+  currency,
+}: {
+  result: ResultResponse;
+  currency: string;
+}) {
   return (
     <div className="result-cards">
       <article className="card">
         <h3>Стоимость на конец</h3>
-        <p className="card-value">{formatMoney(result.v_end)}</p>
+        <p className="card-value">{formatMoney(result.v_end, currency)}</p>
       </article>
       <article className="card">
         <h3>Внешние потоки</h3>
         <dl>
           <div>
             <dt>Пополнения (C)</dt>
-            <dd>{formatMoney(result.contributions)}</dd>
+            <dd>{formatMoney(result.contributions, currency)}</dd>
           </div>
           <div>
             <dt>Выводы (W)</dt>
-            <dd>{formatMoney(result.withdrawals)}</dd>
+            <dd>{formatMoney(result.withdrawals, currency)}</dd>
           </div>
         </dl>
       </article>
       <article className="card">
         <h3>Абсолютный результат</h3>
-        <p className="card-value">{formatMoney(result.absolute_result)}</p>
+        <p className="card-value">
+          {formatMoney(result.absolute_result, currency)}
+        </p>
       </article>
       <article className="card">
         <h3>XIRR</h3>
@@ -68,7 +87,13 @@ function ResultCards({ result }: { result: ResultResponse }) {
   );
 }
 
-function PositionsTable({ rows }: { rows: PositionRow[] }) {
+function PositionsTable({
+  rows,
+  currency,
+}: {
+  rows: PositionRow[];
+  currency: string;
+}) {
   return (
     <section className="positions" aria-labelledby="positions-heading">
       <h3 id="positions-heading">Кто дал/отнял</h3>
@@ -80,7 +105,7 @@ function PositionsTable({ rows }: { rows: PositionRow[] }) {
             <tr>
               <th>Имя</th>
               <th>Тип</th>
-              <th>Результат, ₽</th>
+              <th>Результат</th>
               <th>Дивиденды/проценты</th>
               <th>Изменение стоимости</th>
               <th>Доля</th>
@@ -94,14 +119,14 @@ function PositionsTable({ rows }: { rows: PositionRow[] }) {
                   <div className="muted">{row.entity_id}</div>
                 </td>
                 <td>{row.entity_type}</td>
-                <td>{formatMoney(row.result)}</td>
+                <td>{formatMoney(row.result, currency)}</td>
                 <td>
-                  <div>{formatMoney(row.dividends)}</div>
+                  <div>{formatMoney(row.dividends, currency)}</div>
                   <div className="muted">
-                    {formatMoney(row.deposit_interest)}
+                    {formatMoney(row.deposit_interest, currency)}
                   </div>
                 </td>
-                <td>{formatMoney(row.unrealized_pnl)}</td>
+                <td>{formatMoney(row.unrealized_pnl, currency)}</td>
                 <td>{formatPercent(row.share_of_result)}</td>
               </tr>
             ))}
@@ -112,7 +137,13 @@ function PositionsTable({ rows }: { rows: PositionRow[] }) {
   );
 }
 
-function YearlyTable({ rows }: { rows: PeriodRow[] }) {
+function YearlyTable({
+  rows,
+  currency,
+}: {
+  rows: PeriodRow[];
+  currency: string;
+}) {
   return (
     <section className="yearly" aria-labelledby="yearly-heading">
       <h3 id="yearly-heading">По годам</h3>
@@ -127,7 +158,7 @@ function YearlyTable({ rows }: { rows: PeriodRow[] }) {
               <th>На конец</th>
               <th>Пополнения</th>
               <th>Выводы</th>
-              <th>Результат, ₽</th>
+              <th>Результат за период</th>
               <th>Доходность (XIRR)</th>
             </tr>
           </thead>
@@ -141,11 +172,11 @@ function YearlyTable({ rows }: { rows: PeriodRow[] }) {
                     {formatDate(row.period_end)}
                   </div>
                 </td>
-                <td>{formatMoney(row.v_start)}</td>
-                <td>{formatMoney(row.v_end)}</td>
-                <td>{formatMoney(row.contributions)}</td>
-                <td>{formatMoney(row.withdrawals)}</td>
-                <td>{formatMoney(row.result)}</td>
+                <td>{formatMoney(row.v_start, currency)}</td>
+                <td>{formatMoney(row.v_end, currency)}</td>
+                <td>{formatMoney(row.contributions, currency)}</td>
+                <td>{formatMoney(row.withdrawals, currency)}</td>
+                <td>{formatMoney(row.result, currency)}</td>
                 <td>{formatPercent(row.xirr)}</td>
               </tr>
             ))}
@@ -160,10 +191,12 @@ function DepositsList({
   deposits,
   loading,
   error,
+  currency,
 }: {
   deposits: DepositsResponse | null;
   loading: boolean;
   error: string | null;
+  currency: string;
 }) {
   return (
     <section className="result-deposits" aria-labelledby="result-deposits-heading">
@@ -188,8 +221,10 @@ function DepositsList({
                 {(deposits.items ?? []).map((item: DepositRow) => (
                   <tr key={item.account_id}>
                     <td>{item.name}</td>
-                    <td>{formatMoney(item.balance)}</td>
-                    <td>{formatMoney(item.actual_trailing_gross)}</td>
+                    <td>{formatMoney(item.balance, currency)}</td>
+                    <td>
+                      {formatMoney(item.actual_trailing_gross, currency)}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -205,11 +240,15 @@ function depositsForScope(scope: Scope): boolean {
   return scope === "deposits" || scope === "combined";
 }
 
-export function ResultPage({ scope }: PageProps) {
+export function ResultPage({ scope, baseCurrency }: PageProps) {
+  const currency = baseCurrency ?? "RUB";
   const [preset, setPreset] = useState<PeriodPreset>("all");
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
-  const [result, setResult] = useState<ResultResponse | null>(null);
+  const [resultState, setResultState] = useState<{
+    key: string;
+    data: ResultResponse;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedComponent, setSelectedComponent] =
@@ -220,14 +259,20 @@ export function ResultPage({ scope }: PageProps) {
   const resultRequest = useRef(0);
   const depositsRequest = useRef(0);
 
-  const validation = preset === "custom" ? customPeriodError(customStart, customEnd) : null;
+  const resultKey = resultKeyFor(scope, preset, customStart, customEnd);
+  const result =
+    resultState && resultState.key === resultKey ? resultState.data : null;
+  const validation =
+    preset === "custom" ? customPeriodError(customStart, customEnd) : null;
 
   useEffect(() => {
     const id = ++resultRequest.current;
     let active = true;
+    setSelectedComponent(null);
     if (preset === "custom") {
       const invalid = customPeriodError(customStart, customEnd);
       if (invalid) {
+        setResultState(null);
         setLoading(false);
         setError(null);
         return () => {
@@ -239,6 +284,7 @@ export function ResultPage({ scope }: PageProps) {
       preset === "custom"
         ? { scope, preset, start: customStart, end: customEnd }
         : { scope, preset };
+    setResultState(null);
     setLoading(true);
     setError(null);
     Promise.resolve(api.result(params))
@@ -247,7 +293,7 @@ export function ResultPage({ scope }: PageProps) {
           return;
         }
         if (response) {
-          setResult(response);
+          setResultState({ key: resultKey, data: response });
         }
         setLoading(false);
       })
@@ -255,13 +301,14 @@ export function ResultPage({ scope }: PageProps) {
         if (!active || id !== resultRequest.current) {
           return;
         }
+        setResultState(null);
         setError(errorText(err, "Не удалось загрузить результат."));
         setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [scope, preset, customStart, customEnd]);
+  }, [scope, preset, customStart, customEnd, resultKey]);
 
   useEffect(() => {
     const id = ++depositsRequest.current;
@@ -349,13 +396,14 @@ export function ResultPage({ scope }: PageProps) {
               </ul>
             </div>
           ) : null}
-          <ResultCards result={result} />
+          <ResultCards result={result} currency={currency} />
           <DecompositionCards
             components={result.components ?? {}}
+            currency={currency}
             onSelect={setSelectedComponent}
           />
-          <PositionsTable rows={result.positions ?? []} />
-          <YearlyTable rows={result.yearly ?? []} />
+          <PositionsTable rows={result.positions ?? []} currency={currency} />
+          <YearlyTable rows={result.yearly ?? []} currency={currency} />
         </>
       ) : null}
 
@@ -364,10 +412,11 @@ export function ResultPage({ scope }: PageProps) {
           deposits={deposits}
           loading={depositsLoading}
           error={depositsError}
+          currency={currency}
         />
       ) : null}
 
-      {selectedComponent && result ? (
+      {selectedComponent && result && !validation ? (
         <DrilldownDrawer
           scope={scope}
           preset={preset}
@@ -375,6 +424,7 @@ export function ResultPage({ scope }: PageProps) {
           end={preset === "custom" ? customEnd : undefined}
           component={selectedComponent}
           expectedTotal={result.components?.[selectedComponent] ?? null}
+          currency={currency}
           onClose={() => setSelectedComponent(null)}
         />
       ) : null}

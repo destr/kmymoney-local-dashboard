@@ -266,4 +266,5 @@ export interface PageProps {
   scope: Scope;
   onScopeChange: (scope: Scope) => void;
   reload: () => void | Promise<void>;
+  baseCurrency?: string | null;
 }

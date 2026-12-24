@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { formatMoney, formatNumber, formatQuantity, formatSignedMoney } from "../format";
 import { ImportPage } from "./ImportPage";
@@ -654,6 +655,176 @@ describe("ResultPage", () => {
     mockApi.result.mockRejectedValueOnce(new ApiErrorMock("Данные не загружены.", 409));
     render(<ResultPage scope="portfolio" onScopeChange={vi.fn()} reload={vi.fn()} />);
     expect(await screen.findByText("Данные не загружены.")).toBeInTheDocument();
+  });
+
+  it("closes the drawer and does not fetch drilldown for invalid custom dates", async () => {
+    render(<ResultPage scope="portfolio" onScopeChange={vi.fn()} reload={vi.fn()} />);
+    const trigger = await screen.findByRole("button", { name: /^Дивиденды:/ });
+    fireEvent.click(trigger);
+    const firstDialog = await screen.findByRole("dialog");
+    await within(firstDialog).findByText("T_DIV");
+    mockApi.resultDrilldown.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: "Произвольный период" }));
+    expect(
+      await screen.findByText("Укажите обе даты периода."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mockApi.resultDrilldown).not.toHaveBeenCalled();
+
+    mockApi.result.mockClear();
+    fireEvent.change(screen.getByLabelText("С"), {
+      target: { value: "2025-01-01" },
+    });
+    fireEvent.change(screen.getByLabelText("По"), {
+      target: { value: "2025-12-31" },
+    });
+    await waitFor(() =>
+      expect(mockApi.result).toHaveBeenCalledWith({
+        scope: "portfolio",
+        preset: "custom",
+        start: "2025-01-01",
+        end: "2025-12-31",
+      }),
+    );
+    const customTrigger = await screen.findByRole("button", {
+      name: /^Дивиденды:/,
+    });
+    fireEvent.click(customTrigger);
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("T_DIV");
+    expect(mockApi.resultDrilldown).toHaveBeenCalledWith({
+      scope: "portfolio",
+      preset: "custom",
+      component: "dividends",
+      start: "2025-01-01",
+      end: "2025-12-31",
+    });
+
+    mockApi.resultDrilldown.mockClear();
+    mockApi.result.mockClear();
+    fireEvent.change(screen.getByLabelText("С"), {
+      target: { value: "2026-01-01" },
+    });
+    expect(
+      await screen.findByText("Дата начала не может быть позже даты окончания."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mockApi.resultDrilldown).not.toHaveBeenCalled();
+    expect(mockApi.result).not.toHaveBeenCalled();
+  });
+
+  it("uses base currency for results, decomposition, tables, deposits and drilldown", async () => {
+    const { rerender } = render(
+      <ResultPage
+        scope="portfolio"
+        baseCurrency="USD"
+        onScopeChange={vi.fn()}
+        reload={vi.fn()}
+      />,
+    );
+    await screen.findByRole("button", { name: /^Дивиденды:/ });
+    expect(screen.getAllByText("150 000,00 USD").length).toBeGreaterThan(0);
+    expect(screen.getByText("+1 234,50 USD")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("₽");
+    expect(
+      screen.queryByRole("columnheader", { name: /₽/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "Результат" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "Результат за период" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Дивиденды:/ }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("T_DIV");
+    expect(within(dialog).getAllByText(/USD/).length).toBeGreaterThan(0);
+    expect(dialog.textContent).not.toContain("₽");
+
+    rerender(
+      <ResultPage
+        scope="deposits"
+        baseCurrency="USD"
+        onScopeChange={vi.fn()}
+        reload={vi.fn()}
+      />,
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Вклады" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("50 000,00 USD")).toBeInTheDocument();
+    expect(screen.getByText("2 500,00 USD")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("₽");
+  });
+
+  it("clears stale results after a failed scope switch and on invalid custom ranges", async () => {
+    const { rerender } = render(
+      <ResultPage scope="portfolio" onScopeChange={vi.fn()} reload={vi.fn()} />,
+    );
+    await screen.findByText("Газпром");
+    expect(screen.getAllByText("150 000,00 ₽").length).toBeGreaterThan(0);
+
+    mockApi.result.mockRejectedValueOnce(
+      new ApiErrorMock("Ошибка загрузки результата", 500),
+    );
+    rerender(
+      <ResultPage scope="deposits" onScopeChange={vi.fn()} reload={vi.fn()} />,
+    );
+    expect(screen.queryByText("Газпром")).not.toBeInTheDocument();
+    expect(screen.queryByText("150 000,00 ₽")).not.toBeInTheDocument();
+    expect(
+      await screen.findByText("Ошибка загрузки результата"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Газпром")).not.toBeInTheDocument();
+
+    rerender(
+      <ResultPage scope="portfolio" onScopeChange={vi.fn()} reload={vi.fn()} />,
+    );
+    await screen.findByText("Газпром");
+    fireEvent.click(screen.getByRole("button", { name: "Произвольный период" }));
+    expect(
+      await screen.findByText("Укажите обе даты периода."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Газпром")).not.toBeInTheDocument();
+    expect(screen.queryByText("150 000,00 ₽")).not.toBeInTheDocument();
+  });
+
+  it("moves focus into the drawer, traps Tab, closes on Escape and restores focus", async () => {
+    render(<ResultPage scope="portfolio" onScopeChange={vi.fn()} reload={vi.fn()} />);
+    const trigger = await screen.findByRole("button", { name: /^Дивиденды:/ });
+    trigger.focus();
+    expect(trigger).toHaveFocus();
+    fireEvent.click(trigger);
+
+    const dialog = await screen.findByRole("dialog");
+    const close = within(dialog).getByRole("button", { name: "Закрыть" });
+    expect(close).toHaveFocus();
+
+    const user = userEvent.setup();
+    await user.tab();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.tab({ shift: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(trigger).toHaveFocus();
+
+    fireEvent.click(trigger);
+    const secondDialog = await screen.findByRole("dialog");
+    const secondClose = within(secondDialog).getByRole("button", {
+      name: "Закрыть",
+    });
+    expect(secondClose).toHaveFocus();
+    fireEvent.click(secondClose);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(trigger).toHaveFocus();
   });
 });
 

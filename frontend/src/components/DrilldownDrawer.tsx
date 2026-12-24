@@ -16,6 +16,15 @@ import type {
 } from "../types";
 import { componentLabel } from "./DecompositionCards";
 
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(",");
+
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
@@ -28,6 +37,16 @@ function toNumeric(value: string | null | undefined): number | null {
   return Number.isFinite(numeric) ? numeric : null;
 }
 
+function validCustomRange(
+  start: string | null | undefined,
+  end: string | null | undefined,
+): boolean {
+  if (!start || !end) {
+    return false;
+  }
+  return start <= end;
+}
+
 export interface DrilldownDrawerProps {
   scope: Scope;
   preset: PeriodPreset;
@@ -36,6 +55,7 @@ export interface DrilldownDrawerProps {
   component: ResultComponent;
   entityId?: string | null;
   expectedTotal?: string | null;
+  currency?: string;
   onClose: () => void;
 }
 
@@ -47,16 +67,95 @@ export function DrilldownDrawer({
   component,
   entityId,
   expectedTotal,
+  currency = "RUB",
   onClose,
 }: DrilldownDrawerProps) {
   const [data, setData] = useState<DrilldownResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
+  const drawerRef = useRef<HTMLElement>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    const previous =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const node = drawerRef.current;
+    const getFocusable = (): HTMLElement[] => {
+      if (!node) {
+        return [];
+      }
+      return Array.from(
+        node.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter(
+        (element) =>
+          element.tabIndex !== -1 &&
+          !element.hasAttribute("disabled") &&
+          element.getAttribute("aria-hidden") !== "true",
+      );
+    };
+    const first = getFocusable()[0];
+    if (first) {
+      first.focus();
+    } else if (node) {
+      node.focus();
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== "Tab" || !node) {
+        return;
+      }
+      const focusable = getFocusable();
+      if (focusable.length === 0) {
+        event.preventDefault();
+        node.focus();
+        return;
+      }
+      const firstElement = focusable[0];
+      const lastElement = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === firstElement || !node.contains(active)) {
+          event.preventDefault();
+          lastElement.focus();
+        }
+      } else if (active === lastElement || !node.contains(active)) {
+        event.preventDefault();
+        firstElement.focus();
+      }
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      if (previous && previous.isConnected) {
+        previous.focus();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const id = ++requestId.current;
     let active = true;
+    if (preset === "custom" && !validCustomRange(start, end)) {
+      setLoading(false);
+      setError(null);
+      setData(null);
+      return () => {
+        active = false;
+      };
+    }
     setLoading(true);
     setError(null);
     setData(null);
@@ -99,7 +198,7 @@ export function DrilldownDrawer({
     expected !== null &&
     Math.abs(expected) > 0.005
   ) {
-    warnings.push(`Неразнесённый остаток: ${formatMoney(expectedTotal)}.`);
+    warnings.push(`Неразнесённый остаток: ${formatMoney(expectedTotal, currency)}.`);
   }
   if (
     data &&
@@ -110,12 +209,15 @@ export function DrilldownDrawer({
     warnings.push(
       `Итого по операциям не совпадает с разложением; остаток: ${formatSignedMoney(
         expected - actual,
+        currency,
       )}.`,
     );
   }
 
   return (
     <aside
+      ref={drawerRef}
+      tabIndex={-1}
       className="drilldown-drawer"
       role="dialog"
       aria-modal="true"
@@ -168,10 +270,10 @@ export function DrilldownDrawer({
                   </td>
                   <td>{row.operation_type || DASH}</td>
                   <td>{formatQuantity(row.shares)}</td>
-                  <td>{formatMoney(row.price)}</td>
-                  <td>{formatMoney(row.amount)}</td>
-                  <td>{formatMoney(row.fee)}</td>
-                  <td>{formatMoney(row.tax)}</td>
+                  <td>{formatMoney(row.price, currency)}</td>
+                  <td>{formatMoney(row.amount, currency)}</td>
+                  <td>{formatMoney(row.fee, currency)}</td>
+                  <td>{formatMoney(row.tax, currency)}</td>
                   <td>{row.tx_id ?? DASH}</td>
                 </tr>
               ))}
@@ -179,7 +281,7 @@ export function DrilldownDrawer({
             <tfoot>
               <tr>
                 <th colSpan={6}>Итого</th>
-                <td>{formatMoney(data.total)}</td>
+                <td>{formatMoney(data.total, currency)}</td>
                 <td colSpan={3}></td>
               </tr>
             </tfoot>

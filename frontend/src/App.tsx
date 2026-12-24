@@ -59,10 +59,13 @@ export default function App() {
     );
   }
 
+  const baseCurrency =
+    status.base_currency ?? status.report?.base_currency ?? "RUB";
   const pageProps = {
     scope,
     onScopeChange: setScope,
     reload: loadStatus,
+    baseCurrency,
   };
 
   let content;
