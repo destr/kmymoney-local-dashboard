@@ -17,6 +17,13 @@ class AccountRole(StrEnum):
 
 DepositFrequency = Literal["monthly", "quarterly", "semiannual", "end"]
 SourceFormat = Literal["xml", "pgp"]
+ScopeMode = Literal["portfolio", "deposits", "combined"]
+
+
+@dataclass
+class RoleResolution:
+    roles: dict[str, AccountRole] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass
