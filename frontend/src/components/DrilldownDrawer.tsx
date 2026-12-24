@@ -9,6 +9,7 @@ import {
 } from "../format";
 import type {
   DrilldownResponse,
+  PassiveDrilldownParams,
   PeriodPreset,
   ResultComponent,
   ResultDrilldownParams,
@@ -49,25 +50,31 @@ function validCustomRange(
 
 export interface DrilldownDrawerProps {
   scope: Scope;
-  preset: PeriodPreset;
+  mode?: "result" | "passive";
+  preset?: PeriodPreset;
   start?: string | null;
   end?: string | null;
-  component: ResultComponent;
+  component?: ResultComponent;
+  kind?: string | null;
   entityId?: string | null;
   expectedTotal?: string | null;
   currency?: string;
+  title?: string;
   onClose: () => void;
 }
 
 export function DrilldownDrawer({
   scope,
+  mode = "result",
   preset,
   start,
   end,
   component,
+  kind,
   entityId,
   expectedTotal,
   currency = "RUB",
+  title,
   onClose,
 }: DrilldownDrawerProps) {
   const [data, setData] = useState<DrilldownResponse | null>(null);
@@ -148,7 +155,17 @@ export function DrilldownDrawer({
   useEffect(() => {
     const id = ++requestId.current;
     let active = true;
-    if (preset === "custom" && !validCustomRange(start, end)) {
+    const passive = mode === "passive";
+    if (passive) {
+      if (!start || !end) {
+        setLoading(false);
+        setError(null);
+        setData(null);
+        return () => {
+          active = false;
+        };
+      }
+    } else if (preset === "custom" && !validCustomRange(start, end)) {
       setLoading(false);
       setError(null);
       setData(null);
@@ -159,15 +176,43 @@ export function DrilldownDrawer({
     setLoading(true);
     setError(null);
     setData(null);
-    const params: ResultDrilldownParams = { scope, preset, component };
-    if (preset === "custom") {
-      params.start = start ?? null;
-      params.end = end ?? null;
+    let request: Promise<DrilldownResponse>;
+    if (passive) {
+      const params: PassiveDrilldownParams = {
+        scope,
+        start: start ?? "",
+        end: end ?? "",
+      };
+      if (kind) {
+        params.kind = kind;
+      }
+      if (entityId) {
+        params.entity_id = entityId;
+      }
+      request = Promise.resolve(api.passiveDrilldown(params));
+    } else {
+      const effectivePreset = preset ?? "all";
+      if (!component) {
+        setLoading(false);
+        return () => {
+          active = false;
+        };
+      }
+      const params: ResultDrilldownParams = {
+        scope,
+        preset: effectivePreset,
+        component,
+      };
+      if (effectivePreset === "custom") {
+        params.start = start ?? null;
+        params.end = end ?? null;
+      }
+      if (entityId) {
+        params.entity_id = entityId;
+      }
+      request = Promise.resolve(api.resultDrilldown(params));
     }
-    if (entityId) {
-      params.entity_id = entityId;
-    }
-    Promise.resolve(api.resultDrilldown(params))
+    request
       .then((response) => {
         if (!active || id !== requestId.current) {
           return;
@@ -187,13 +232,19 @@ export function DrilldownDrawer({
     return () => {
       active = false;
     };
-  }, [scope, preset, start, end, component, entityId]);
+  }, [scope, mode, preset, start, end, component, kind, entityId]);
 
   const expected = toNumeric(expectedTotal);
   const actual = data ? toNumeric(data.total) : null;
+  const drawerTitle =
+    title ??
+    (mode === "passive"
+      ? "Разложение пассивного дохода"
+      : `Разложение: ${component ? componentLabel(component) : ""}`);
   const warnings: string[] = [];
   if (
     data &&
+    mode !== "passive" &&
     component === "unexplained" &&
     expected !== null &&
     Math.abs(expected) > 0.005
@@ -224,7 +275,7 @@ export function DrilldownDrawer({
       aria-labelledby="drilldown-title"
     >
       <div className="drawer-header">
-        <h3 id="drilldown-title">Разложение: {componentLabel(component)}</h3>
+        <h3 id="drilldown-title">{drawerTitle}</h3>
         <button type="button" onClick={onClose}>
           Закрыть
         </button>

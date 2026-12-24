@@ -13,6 +13,8 @@ export type RoleName = "portfolio" | "deposit" | "other";
 
 export type DepositFrequency = "monthly" | "quarterly" | "semiannual" | "end";
 
+export type PassiveKind = "dividend" | "coupon" | "deposit_interest";
+
 export type ResultComponent =
   | "dividends"
   | "deposit_interest"
