@@ -19,9 +19,15 @@ dev = [
     "httpx",
 ]
 
+[project.scripts]
+kmymoney-dashboard = "backend.app.main:run"
+
 [tool.setuptools.packages.find]
 include = ["backend*"]
 
 [tool.pytest.ini_options]
 testpaths = ["backend/tests"]
 pythonpath = ["."]
+filterwarnings = [
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]
