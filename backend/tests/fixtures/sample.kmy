@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<KMYMONEY>
+  <FILEINFO>
+    <VERSION id="1"/>
+    <CREATION_DATE date="2024-01-01"/>
+  </FILEINFO>
+  <KEYVALUEPAIRS>
+    <PAIR key="kmm-baseCurrency" value="RUB"/>
+  </KEYVALUEPAIRS>
+  <ACCOUNTS>
+    <ACCOUNT id="A1" parent="" type="7" name="Brokerage" currency="RUB" opened="2024-01-01"/>
+    <ACCOUNT id="A2" parent="A1" type="15" name="E1 Shares" currency="RUB" opened="2024-01-01"/>
+    <ACCOUNT id="A3" parent="A1" type="1" name="Broker Cash RUB" currency="RUB" opened="2024-01-01"/>
+    <ACCOUNT id="A4" parent="" type="2" name="Savings Deposit" currency="RUB" opened="2024-01-01"/>
+    <ACCOUNT id="A5" parent="" type="12" name="Dividend Income" currency="RUB" opened="2024-01-01"/>
+    <ACCOUNT id="A6" parent="" type="13" name="Tax Expense" currency="RUB" opened="2024-01-01"/>
+  </ACCOUNTS>
+  <SECURITIES>
+    <SECURITY id="E1" name="Example Corp" symbol="EXMP" type="1" tradingcurrency="RUB"/>
+  </SECURITIES>
+  <CURRENCIES>
+    <CURRENCY id="RUB" name="Russian Ruble" symbol="&#8381;" type="1"/>
+  </CURRENCIES>
+  <PRICES>
+    <PRICEPAIR from="E1" to="RUB">
+      <PRICE price="100/1" date="2024-02-01" source="Manual"/>
+      <PRICE price="105/1" date="2024-06-30" source="Manual"/>
+    </PRICEPAIR>
+  </PRICES>
+  <TRANSACTIONS>
+    <TRANSACTION id="T_BUY" postdate="2024-01-01" entrydate="2024-01-01" commodity="RUB" memo="Buy shares">
+      <SPLITS>
+        <SPLIT id="S_BUY_1" account="A2" value="-1000/1" shares="10/1" price="100/1" action="Buy" memo="Buy E1"/>
+        <SPLIT id="S_BUY_2" account="A3" value="1000/1" shares="0/1" price="1/1" action="" memo="Cash"/>
+      </SPLITS>
+    </TRANSACTION>
+    <TRANSACTION id="T_DIV" postdate="2024-03-15" entrydate="2024-03-14" commodity="RUB" memo="Dividend">
+      <SPLITS>
+        <SPLIT id="S_DIV_1" account="A3" value="814/1" shares="0/1" price="1/1" action="" memo="Net cash"/>
+        <SPLIT id="S_DIV_2" account="A5" value="-935/1" shares="0/1" price="1/1" action="" memo="Gross dividend"/>
+        <SPLIT id="S_DIV_3" account="A6" value="121/1" shares="0/1" price="1/1" action="" memo="Tax withheld"/>
+        <SPLIT id="S_DIV_4" account="A2" value="0/1" shares="0/1" price="1/1" action="Dividend" memo="Dividend action"/>
+      </SPLITS>
+    </TRANSACTION>
+    <TRANSACTION id="T_INT" postdate="2024-04-15" entrydate="2024-04-15" commodity="RUB" memo="Coupon">
+      <SPLITS>
+        <SPLIT id="S_INT_1" account="A3" value="500/1" shares="0/1" price="1/1" action="" memo="Coupon cash"/>
+        <SPLIT id="S_INT_2" account="A5" value="-500/1" shares="0/1" price="1/1" action="IntIncome" memo="Coupon income"/>
+      </SPLITS>
+    </TRANSACTION>
+    <TRANSACTION id="T_SPLIT" postdate="2024-05-20" entrydate="2024-05-20" commodity="RUB" memo="Share split">
+      <SPLITS>
+        <SPLIT id="S_SPLIT_1" account="A2" value="0/1" shares="15/1" price="100/1" action="Split" memo="2-for-1 split"/>
+        <SPLIT id="S_SPLIT_2" account="A2" value="0/1" shares="0/1" price="1/1" action="" memo=""/>
+      </SPLITS>
+    </TRANSACTION>
+  </TRANSACTIONS>
+</KMYMONEY>
