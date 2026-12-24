@@ -13,6 +13,17 @@ export type RoleName = "portfolio" | "deposit" | "other";
 
 export type DepositFrequency = "monthly" | "quarterly" | "semiannual" | "end";
 
+export type ResultComponent =
+  | "dividends"
+  | "deposit_interest"
+  | "realized_pnl"
+  | "unrealized_pnl"
+  | "fx_effect"
+  | "other_income"
+  | "fees"
+  | "taxes"
+  | "unexplained";
+
 export interface ImportReport {
   source_format: string;
   file_version: string;
@@ -78,7 +89,7 @@ export type DepositRow = DepositItem;
 
 export interface DepositsResponse {
   as_of: string;
-  items: DepositItem[];
+  items: DepositRow[];
 }
 
 export interface OkResponse {
