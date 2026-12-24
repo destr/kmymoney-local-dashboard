@@ -1,0 +1,26 @@
+services:
+  dev:
+    build:
+      context: .
+      target: dev
+    volumes:
+      - .:/app
+    command: sleep infinity
+    environment:
+      KMY_DASHBOARD_CONFIG: /tmp/kmymoney-dev/config.json
+
+  app:
+    build:
+      context: .
+      target: runtime
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      KMY_HOST: "0.0.0.0"
+      KMY_PORT: "8000"
+      KMY_DASHBOARD_CONFIG: /data/config.json
+    volumes:
+      - kmymoney_data:/data
+
+volumes:
+  kmymoney_data:
