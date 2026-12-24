@@ -110,3 +110,15 @@ class RawFile:
     data_min: date | None
     data_max: date | None
     warnings: tuple[str, ...]
+
+
+@dataclass
+class ImportReport:
+    source_format: SourceFormat
+    file_version: str
+    base_currency: str
+    data_min: date | None
+    data_max: date | None
+    counts: dict[str, int]
+    action_counts: dict[str, int]
+    warnings: tuple[str, ...] = ()
