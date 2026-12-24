@@ -290,3 +290,102 @@ def test_store_lock_is_reentrant_and_guards_operations(sample_kmy_bytes):
             store.load(_raw_from_fixture(sample_kmy_bytes))
             assert store.is_loaded
             assert store.counts()["transactions"] == 4
+
+
+def test_raw_file_roundtrips_exact_sample_raw_file(sample_kmy_bytes):
+    raw = _raw_from_fixture(sample_kmy_bytes)
+    store = SessionStore()
+    store.load(raw)
+
+    restored = store.raw_file()
+    assert isinstance(restored, RawFile)
+    assert restored == raw
+    assert restored.transactions == raw.transactions
+    assert [s.id for s in restored.transactions[1].splits] == [
+        s.id for s in raw.transactions[1].splits
+    ]
+    assert restored.prices == raw.prices
+    assert restored.data_min == raw.data_min
+    assert restored.data_max == raw.data_max
+    assert restored.warnings == raw.warnings
+
+
+def test_raw_file_roundtrips_optional_values_warnings_and_empty_after_clear():
+    raw = RawFile(
+        file_version="5.2.2",
+        base_currency="USD",
+        accounts=(
+            RawAccount("A1", "", "1", "Cash", "USD", None),
+        ),
+        securities=(
+            RawSecurity("E1", "Stock", "STK", "1", "USD"),
+        ),
+        currencies=(RawCurrency("USD", "US Dollar", "$", "1"),),
+        prices=(
+            RawPricePair(
+                "E1",
+                "USD",
+                prices=(
+                    RawPrice(date=None, price=Fraction(5, 3), source="Manual"),
+                    RawPrice(date=date(2024, 2, 3), price=Fraction(-7, 2), source=""),
+                ),
+            ),
+        ),
+        transactions=(
+            RawTransaction(
+                id="T1",
+                post_date=None,
+                entry_date=None,
+                commodity="USD",
+                memo="memo with юникод",
+                splits=(
+                    RawSplit(
+                        "S2",
+                        "A1",
+                        Fraction(1, 3),
+                        Fraction(-2, 5),
+                        Fraction(7, 4),
+                        "",
+                        "split memo",
+                    ),
+                    RawSplit(
+                        "S1",
+                        "A1",
+                        Fraction(0),
+                        Fraction(0),
+                        Fraction(1),
+                        "Buy",
+                        "",
+                    ),
+                ),
+            ),
+        ),
+        data_min=None,
+        data_max=date(2024, 2, 3),
+        warnings=("warning one", "предупреждение два"),
+    )
+    store = SessionStore()
+    store.load(raw)
+
+    assert store.raw_file() == raw
+    restored = store.raw_file()
+    assert restored.warnings == ("warning one", "предупреждение два")
+    assert restored.transactions[0].post_date is None
+    assert restored.transactions[0].entry_date is None
+    assert restored.transactions[0].splits[0].value == Fraction(1, 3)
+    assert restored.prices[0].prices[0].date is None
+
+    store.clear()
+    empty = store.raw_file()
+    assert empty == RawFile(
+        file_version="",
+        base_currency="",
+        accounts=(),
+        securities=(),
+        currencies=(),
+        prices=(),
+        transactions=(),
+        data_min=None,
+        data_max=None,
+        warnings=(),
+    )

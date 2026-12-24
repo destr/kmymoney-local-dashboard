@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from fractions import Fraction
+import json
 import sqlite3
 import threading
 
@@ -29,6 +30,10 @@ _TABLES = (
 )
 
 _SCHEMA = """
+CREATE TABLE file_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
 CREATE TABLE accounts (
     ordinal INTEGER PRIMARY KEY,
     id TEXT NOT NULL,
@@ -143,10 +148,21 @@ class SessionStore:
             "accounts",
             "securities",
             "currencies",
+            "file_meta",
         ):
             self._conn.execute(f"DELETE FROM {table}")
 
     def _insert(self, raw: RawFile) -> None:
+        self._conn.executemany(
+            "INSERT INTO file_meta (key, value) VALUES (?, ?)",
+            [
+                ("file_version", raw.file_version),
+                ("base_currency", raw.base_currency),
+                ("data_min", _iso(raw.data_min)),
+                ("data_max", _iso(raw.data_max)),
+                ("warnings", json.dumps(list(raw.warnings), ensure_ascii=False)),
+            ],
+        )
         self._conn.executemany(
             "INSERT INTO accounts "
             "(ordinal, id, parent_id, type_code, name, currency, opened) "
@@ -383,6 +399,30 @@ class SessionStore:
             )
             for row in tx_rows
         ]
+
+    def raw_file(self) -> RawFile:
+        """Reconstruct the original RawFile from SQLite with exact values and order."""
+        with self.lock:
+            meta = dict(
+                self._conn.execute("SELECT key, value FROM file_meta").fetchall()
+            )
+            warnings_raw = meta.get("warnings") or "[]"
+            try:
+                warnings = tuple(json.loads(warnings_raw))
+            except (TypeError, ValueError):
+                warnings = ()
+            return RawFile(
+                file_version=meta.get("file_version") or "",
+                base_currency=meta.get("base_currency") or "",
+                accounts=tuple(self.accounts()),
+                securities=tuple(self.securities()),
+                currencies=tuple(self.currencies()),
+                prices=tuple(self.price_pairs()),
+                transactions=tuple(self.transactions()),
+                data_min=_date(meta.get("data_min")),
+                data_max=_date(meta.get("data_max")),
+                warnings=warnings,
+            )
 
     def counts(self) -> dict[str, int]:
         with self.lock:

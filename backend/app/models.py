@@ -138,3 +138,76 @@ class ImportReport:
     counts: dict[str, int]
     action_counts: dict[str, int]
     warnings: tuple[str, ...] = ()
+
+
+class TxKind(StrEnum):
+    BUY = "buy"
+    SELL = "sell"
+    DIVIDEND = "dividend"
+    COUPON = "coupon"
+    DEPOSIT_INTEREST = "deposit_interest"
+    TRANSFER = "transfer"
+    CORPORATE_SPLIT = "corporate_split"
+    CORPORATE_ADD = "corporate_add"
+    OTHER_INCOME = "other_income"
+    FEE = "fee"
+    TAX = "tax"
+    UNKNOWN = "unknown"
+
+
+@dataclass
+class TxClassification:
+    tx_id: str
+    kind: TxKind
+    security_id: str | None
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class FlowRow:
+    date: date
+    tx_id: str
+    amount: Fraction
+    kind: Literal["contribution", "withdrawal"]
+
+
+@dataclass
+class ComponentRow:
+    date: date | None
+    tx_id: str | None
+    account_id: str
+    entity_type: str
+    entity_id: str
+    operation_type: str
+    label: str
+    amount: Fraction
+    tax: Fraction = Fraction(0)
+    fee: Fraction = Fraction(0)
+    shares: Fraction | None = None
+    price: Fraction | None = None
+
+
+LEDGER_COMPONENT_KEYS = (
+    "dividends",
+    "deposit_interest",
+    "realized_pnl",
+    "unrealized_pnl",
+    "fx_effect",
+    "other_income",
+    "fees",
+    "taxes",
+)
+
+
+@dataclass
+class LedgerResult:
+    start: date | None
+    end: date
+    v_start: Fraction | None
+    v_end: Fraction | None
+    contributions: Fraction
+    withdrawals: Fraction
+    external_flows: list[FlowRow]
+    components: dict[str, Fraction]
+    component_rows: dict[str, list[ComponentRow]]
+    warnings: list[str]
