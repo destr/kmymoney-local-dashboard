@@ -9,7 +9,7 @@
   </KEYVALUEPAIRS>
   <ACCOUNTS>
     <ACCOUNT id="A1" parent="" type="7" name="Brokerage" currency="RUB" opened="2024-01-01"/>
-    <ACCOUNT id="A2" parent="A1" type="15" name="E1 Shares" currency="RUB" opened="2024-01-01"/>
+    <ACCOUNT id="A2" parent="A1" type="15" name="E1 Shares" currency="E1" opened="2024-01-01"/>
     <ACCOUNT id="A3" parent="A1" type="1" name="Broker Cash RUB" currency="RUB" opened="2024-01-01"/>
     <ACCOUNT id="A4" parent="" type="2" name="Savings Deposit" currency="RUB" opened="2024-01-01"/>
     <ACCOUNT id="A5" parent="" type="12" name="Dividend Income" currency="RUB" opened="2024-01-01"/>
@@ -30,8 +30,8 @@
   <TRANSACTIONS>
     <TRANSACTION id="T_BUY" postdate="2024-01-01" entrydate="2024-01-01" commodity="RUB" memo="Buy shares">
       <SPLITS>
-        <SPLIT id="S_BUY_1" account="A2" value="-1000/1" shares="10/1" price="100/1" action="Buy" memo="Buy E1"/>
-        <SPLIT id="S_BUY_2" account="A3" value="1000/1" shares="0/1" price="1/1" action="" memo="Cash"/>
+        <SPLIT id="S_BUY_1" account="A2" value="1000/1" shares="10/1" price="100/1" action="Buy" memo="Buy E1"/>
+        <SPLIT id="S_BUY_2" account="A3" value="-1000/1" shares="0/1" price="1/1" action="" memo="Cash"/>
       </SPLITS>
     </TRANSACTION>
     <TRANSACTION id="T_DIV" postdate="2024-03-15" entrydate="2024-03-14" commodity="RUB" memo="Dividend">

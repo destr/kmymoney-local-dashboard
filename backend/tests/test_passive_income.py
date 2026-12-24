@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import backend.app.ledger as ledger_module
 from backend.app.ledger import deposit_principal, open_cost_basis
 from backend.app.models import (
     AccountRole,
@@ -909,6 +910,33 @@ def test_ledger_helpers_open_cost_basis_and_deposit_principal(
     assert deposit_principal(
         raw, roles, price_book, "deposits", date(2026, 6, 30)
     ) == {"A_DEP": Fraction(100000)}
+
+
+def test_report_uses_single_ledger_sweep(passive_fixture, monkeypatch):
+    real = ledger_module._calculate_ledger_core
+    calls: list[int] = []
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ledger_module, "_calculate_ledger_core", counting)
+    rep = passive_fixture.engine.report("combined", as_of=date(2026, 12, 23))
+    # report() must derive open_cost_basis and deposit_principal from the single
+    # ledger pass instead of recomputing them with additional sweeps.
+    assert len(calls) == 1
+    assert rep.facts.trailing_gross == Fraction(1380)
+
+
+def test_report_with_ledger_shares_a_single_ledger_for_balances(passive_fixture):
+    report, ledger = passive_fixture.engine.report_with_ledger(
+        "deposits", as_of=date(2026, 12, 23)
+    )
+    assert ledger is not None
+    # The deposit balance driving the forecast is the same ledger entity value
+    # that /api/deposits would reuse for its balance column.
+    assert ledger.entity_v_end[("deposit", "A_DEP")] == Fraction(90870)
+    assert report.facts.deposit_interest_gross == Fraction(1000)
 
 
 def test_engine_does_not_mutate_config_or_raw(passive_fixture, engine):

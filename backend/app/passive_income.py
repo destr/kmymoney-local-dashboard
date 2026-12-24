@@ -12,8 +12,6 @@ from typing import Literal
 from backend.app.ledger import (
     EMPTY_DATA_ANCHOR,
     calculate_ledger,
-    deposit_principal,
-    open_cost_basis,
 )
 from backend.app.models import (
     AccountRole,
@@ -21,6 +19,7 @@ from backend.app.models import (
     CalendarEvent,
     ComponentRow,
     DepositParams,
+    LedgerResult,
     MonthlyPassiveRow,
     PassiveFacts,
     PassiveForecast,
@@ -190,9 +189,9 @@ class PassiveIncomeEngine:
                 return account.name
         return entity_id
 
-    def report(
+    def _report(
         self, scope: ScopeMode, as_of: date | None = None
-    ) -> PassiveIncomeReport:
+    ) -> tuple[PassiveIncomeReport, LedgerResult | None]:
         if as_of is None:
             detected_as_of = _dated_as_of(self.raw)
             if detected_as_of is None:
@@ -226,7 +225,7 @@ class PassiveIncomeEngine:
                         f"empty passive income report anchored at "
                         f"{anchor.isoformat()}"
                     ],
-                )
+                ), None
             as_of = detected_as_of
         fact_start, _ = trailing_12_months(as_of)
         forecast_start, forecast_end = next_12_months(as_of)
@@ -358,9 +357,7 @@ class PassiveIncomeEngine:
         for event in events:
             if event.entity_type == "security":
                 security_events.setdefault(event.entity_id, []).append(event)
-        cost_basis = open_cost_basis(
-            self.raw, self.roles, self.price_book, scope, as_of
-        )
+        cost_basis = ledger.open_cost_basis
         security_ids = set(cost_basis) | set(security_events)
         for key in ledger.entity_v_start:
             if key[0] == "security":
@@ -478,9 +475,7 @@ class PassiveIncomeEngine:
             account = accounts_by_id.get(account_id)
             if account is not None and _is_deposit_account(account, self.roles):
                 deposit_ids.append(account_id)
-        principals = deposit_principal(
-            self.raw, self.roles, self.price_book, scope, as_of
-        )
+        principals = ledger.deposit_principal
         deposit_events: dict[str, list[_IncomeEvent]] = {}
         for event in events:
             if event.entity_type == "deposit":
@@ -625,15 +620,28 @@ class PassiveIncomeEngine:
             monthly=forecast_monthly,
             calendar=calendar_events,
         )
-        return PassiveIncomeReport(
-            as_of=as_of,
-            fact_window_start=fact_start,
-            forecast_window_end=forecast_end,
-            facts=facts,
-            forecast=forecast,
-            items=items,
-            warnings=warnings,
+        return (
+            PassiveIncomeReport(
+                as_of=as_of,
+                fact_window_start=fact_start,
+                forecast_window_end=forecast_end,
+                facts=facts,
+                forecast=forecast,
+                items=items,
+                warnings=warnings,
+            ),
+            ledger,
         )
+
+    def report(
+        self, scope: ScopeMode, as_of: date | None = None
+    ) -> PassiveIncomeReport:
+        return self._report(scope, as_of)[0]
+
+    def report_with_ledger(
+        self, scope: ScopeMode, as_of: date | None = None
+    ) -> tuple[PassiveIncomeReport, LedgerResult | None]:
+        return self._report(scope, as_of)
 
     def drilldown(
         self,

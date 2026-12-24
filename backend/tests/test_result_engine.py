@@ -3,6 +3,7 @@ from fractions import Fraction
 
 import pytest
 
+import backend.app.ledger as ledger_module
 from backend.app.models import (
     AccountRole,
     RawAccount,
@@ -876,6 +877,25 @@ def test_yearly_includes_empty_calendar_year():
     assert empty.xirr == 0
     assert rows[0].result == 100
     assert rows[2].result == 200
+
+
+def test_yearly_runs_a_single_ledger_sweep_for_multiple_years(monkeypatch):
+    eng = _yearly_fixture()
+    win = resolve_period(eng.raw.data_min, eng.raw.data_max, "all")
+    real = ledger_module._calculate_ledger_core
+    calls: list[int] = []
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ledger_module, "_calculate_ledger_core", counting)
+    rows = eng.yearly("portfolio", win)
+    assert [row.period_start.year for row in rows] == [2024, 2025, 2026]
+    assert len(calls) == 1
+    # Equivalence: the single sweep produces the same per-year results as the
+    # previous per-year compute() would have (asserted in the yearly tests above).
+    assert [row.result for row in rows] == [150, 200, 300]
 
 
 def test_compute_xirr_uses_dated_external_flows():

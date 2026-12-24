@@ -21,7 +21,7 @@ from backend.app.config_store import ConfigStore
 from backend.app.gpg_decrypt import KmyDecryptError, MAX_KMY_BYTES
 from backend.app.importer import ImportService
 from backend.app.kmy_xml import KmyParseError
-from backend.app.ledger import EMPTY_DATA_ANCHOR, calculate_ledger
+from backend.app.ledger import EMPTY_DATA_ANCHOR
 from backend.app.models import (
     AccountRole,
     AppConfig,
@@ -440,15 +440,7 @@ class AppState:
             and self.price_book is not None
             and self.role_resolution is not None
         )
-        report = passive_engine.report("deposits")
-        ledger = calculate_ledger(
-            self.raw,
-            self.role_resolution.roles,
-            self.price_book,
-            "deposits",
-            None,
-            report.as_of,
-        )
+        report, ledger = passive_engine.report_with_ledger("deposits")
         accounts = {account.id: account for account in self.raw.accounts}
         report_items = {
             item.entity_id: item
@@ -500,8 +492,10 @@ class AppState:
                     forecast_12m_gross=zero,
                     status=status,
                 )
-            balance = ledger.entity_v_end.get(
-                ("deposit", account_id), Fraction(0)
+            balance = (
+                ledger.entity_v_end.get(("deposit", account_id), Fraction(0))
+                if ledger is not None
+                else Fraction(0)
             )
             items.append(serialize_deposit_item(item, balance, params))
         return {"as_of": report.as_of.isoformat(), "items": items}

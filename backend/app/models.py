@@ -218,6 +218,7 @@ class LedgerResult:
         default_factory=dict
     )
     open_cost_basis: dict[str, Fraction] = field(default_factory=dict)
+    deposit_principal: dict[str, Fraction] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

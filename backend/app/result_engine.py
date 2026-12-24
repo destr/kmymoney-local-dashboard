@@ -10,7 +10,7 @@ from fractions import Fraction
 import math
 from typing import Literal
 
-from backend.app.ledger import calculate_ledger
+from backend.app.ledger import calculate_ledger, calculate_yearly
 from backend.app.models import (
     AccountRole,
     ComponentRow,
@@ -48,6 +48,28 @@ _COMPONENT_FIELD = {
 }
 
 _RESIDUAL_ENTITY = ("other", "other")
+
+
+def _xirr_for(
+    start: date | None,
+    end: date,
+    v_start: Fraction | None,
+    v_end: Fraction | None,
+    external_flows: list,
+) -> float | None:
+    """Build dated cash flows from a ledger window and solve XIRR."""
+    if v_start is None or v_end is None:
+        return None
+    flows: list[tuple[date, Fraction]] = []
+    if start is not None:
+        flows.append((start, -v_start))
+    for flow in external_flows:
+        if flow.kind == "contribution":
+            flows.append((flow.date, -flow.amount))
+        else:
+            flows.append((flow.date, flow.amount))
+    flows.append((end, v_end))
+    return xirr(flows)
 
 
 def resolve_period(
@@ -457,18 +479,9 @@ class ResultEngine:
             absolute_result = None
             components["unexplained"] = None
 
-        xirr_value: float | None = None
-        if absolute_result is not None and v_start is not None and v_end is not None:
-            flows: list[tuple[date, Fraction]] = []
-            if ledger.start is not None:
-                flows.append((ledger.start, -v_start))
-            for flow in ledger.external_flows:
-                if flow.kind == "contribution":
-                    flows.append((flow.date, -flow.amount))
-                else:
-                    flows.append((flow.date, flow.amount))
-            flows.append((ledger.end, v_end))
-            xirr_value = xirr(flows)
+        xirr_value = _xirr_for(
+            ledger.start, ledger.end, v_start, v_end, ledger.external_flows
+        )
 
         positions = self._positions(ledger, absolute_result)
         return ResultSummary(
@@ -494,7 +507,7 @@ class ResultEngine:
         else:
             start_year = window.end.year
 
-        rows: list[PeriodRow] = []
+        windows: list[PeriodWindow] = []
         for year in range(start_year, window.end.year + 1):
             year_start = date(year, 1, 1)
             year_end = date(year, 12, 31)
@@ -510,23 +523,52 @@ class ResultEngine:
             else:
                 slice_start_exclusive = date(year - 1, 12, 31)
 
-            slice_window = PeriodWindow(
-                start_exclusive=slice_start_exclusive,
-                end=slice_end,
-                start_label=slice_label,
-                end_requested=None,
+            windows.append(
+                PeriodWindow(
+                    start_exclusive=slice_start_exclusive,
+                    end=slice_end,
+                    start_label=slice_label,
+                    end_requested=None,
+                )
             )
-            summary = self.compute(scope, slice_window)
+
+        if not windows:
+            return []
+
+        ledgers = calculate_yearly(
+            self.raw,
+            self.roles,
+            self.price_book,
+            scope,
+            windows[0].start_exclusive,
+            [w.end for w in windows],
+        )
+
+        rows: list[PeriodRow] = []
+        for slice_window, ledger in zip(windows, ledgers):
+            v_start = ledger.v_start
+            v_end = ledger.v_end
+            absolute_result = (
+                v_end + ledger.withdrawals - v_start - ledger.contributions
+                if v_start is not None and v_end is not None
+                else None
+            )
             rows.append(
                 PeriodRow(
-                    period_start=slice_label,
-                    period_end=slice_end,
-                    v_start=summary.v_start,
-                    v_end=summary.v_end,
-                    contributions=summary.contributions,
-                    withdrawals=summary.withdrawals,
-                    result=summary.absolute_result,
-                    xirr=summary.xirr,
+                    period_start=slice_window.start_label,
+                    period_end=slice_window.end,
+                    v_start=v_start,
+                    v_end=v_end,
+                    contributions=ledger.contributions,
+                    withdrawals=ledger.withdrawals,
+                    result=absolute_result,
+                    xirr=_xirr_for(
+                        ledger.start,
+                        ledger.end,
+                        v_start,
+                        v_end,
+                        ledger.external_flows,
+                    ),
                 )
             )
         return rows

@@ -4,12 +4,15 @@ from fractions import Fraction
 import pytest
 
 from backend.app.classifier import classify_category, classify_transaction
+from backend.app.importer import ImportService
 from backend.app.kmy_xml import parse_kmy_xml
 from backend.app.ledger import (
     calculate_ledger,
+    calculate_yearly,
     deposit_principal,
     open_cost_basis,
 )
+from backend.app.session_store import SessionStore
 from backend.app.models import (
     AccountRole,
     RawAccount,
@@ -999,8 +1002,39 @@ def test_repository_sample_ledger_reconciles_without_unvalued_warnings(sample_km
         None,
         date(2026, 12, 23),
     )
+    # The fixture encodes the real KMyMoney sign convention (positive value on the
+    # Buy security split, negative on cash). Buying 10 shares at 100, a 2-for-1
+    # split, and a final price of 105 leave 25 shares at cost basis 40/share, so
+    # the unrealized gain is exactly 25 * (105 - 40) = 1625.
     assert res.v_start == 0
-    assert res.v_end == 4939
+    assert res.v_end == 2939
+    assert res.components["unrealized_pnl"] == Fraction(1625)
+    assert res.components["dividends"] == Fraction(1435)
+    assert res.components["taxes"] == Fraction(-121)
+    assert res.v_end + res.withdrawals - res.v_start - res.contributions == sum(
+        res.components.values()
+    )
+    assert not any("unvalued" in warning.lower() for warning in res.warnings)
+
+
+def test_repository_sample_importer_to_ledger_financial_values(sample_kmy_bytes):
+    """Financial assertion through parser -> importer -> ledger, not just identity."""
+    store = SessionStore()
+    report = ImportService(store).import_bytes(sample_kmy_bytes)
+    raw = store.raw_file()
+    roles = default_role_hints(raw)
+    res = calculate_ledger(
+        raw,
+        roles,
+        PriceBook.from_raw(raw),
+        "portfolio",
+        None,
+        report.data_max,
+    )
+    assert res.v_end == 2939
+    assert res.components["unrealized_pnl"] == Fraction(1625)
+    assert res.components["dividends"] == Fraction(1435)
+    assert res.components["taxes"] == Fraction(-121)
     assert res.v_end + res.withdrawals - res.v_start - res.contributions == sum(
         res.components.values()
     )
@@ -1024,6 +1058,52 @@ def test_scope_excludes_category_accounts_even_if_role_config_mentions_them():
     assert res.v_start == 0
     assert res.v_end == 0
     assert res.components["other_income"] == 0
+
+
+def test_calculate_yearly_matches_independent_ledger_passes():
+    raw, roles = _fifo_raw()
+    price_book = PriceBook.from_raw(raw)
+    ends = [date(2026, 2, 28), date(2026, 6, 30), date(2026, 12, 23)]
+    series = calculate_yearly(raw, roles, price_book, "portfolio", None, ends)
+
+    boundaries = [None, *ends]
+    for k, end in enumerate(ends):
+        expected = calculate_ledger(
+            raw, roles, price_book, "portfolio", boundaries[k], end
+        )
+        got = series[k]
+        assert got.v_start == expected.v_start
+        assert got.v_end == expected.v_end
+        assert got.contributions == expected.contributions
+        assert got.withdrawals == expected.withdrawals
+        assert got.components == expected.components
+        assert got.open_cost_basis == expected.open_cost_basis
+        assert got.external_flows == expected.external_flows
+
+
+def test_calculate_yearly_single_sweep_count(monkeypatch):
+    import backend.app.ledger as ledger_module
+
+    raw, roles = _fifo_raw()
+    price_book = PriceBook.from_raw(raw)
+    real = ledger_module._calculate_ledger_core
+    calls: list[int] = []
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ledger_module, "_calculate_ledger_core", counting)
+    series = calculate_yearly(
+        raw,
+        roles,
+        price_book,
+        "portfolio",
+        None,
+        [date(2026, 2, 28), date(2026, 6, 30), date(2026, 12, 23)],
+    )
+    assert len(series) == 3
+    assert len(calls) == 1
 
 
 def test_empty_raw_file_ledger_and_helpers_do_not_crash():

@@ -16,6 +16,7 @@ from starlette import formparsers
 
 import backend.app.api as api_module
 import backend.app.importer as importer_module
+import backend.app.ledger as ledger_module
 import backend.app.main as main_module
 from backend.app.api import AppState, create_app
 from backend.app.gpg_decrypt import MAX_KMY_BYTES, KmyDecryptError
@@ -260,6 +261,26 @@ def test_deposits_crud_validation_and_private_config(tmp_path, sample_kmy_bytes)
         == 200
     )
     assert client.put("/api/deposits/A4", json=dep).status_code == 409
+
+
+def test_deposits_view_uses_single_ledger_sweep(tmp_path, sample_kmy_bytes, monkeypatch):
+    client = _app(tmp_path)
+    assert _import_sample(client, sample_kmy_bytes).status_code == 200
+
+    real = ledger_module._calculate_ledger_core
+    calls: list[int] = []
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ledger_module, "_calculate_ledger_core", counting)
+    r = client.get("/api/deposits")
+    assert r.status_code == 200
+    assert [item["account_id"] for item in r.json()["items"]] == ["A4"]
+    # The deposits view must reuse the passive report's ledger rather than
+    # recomputing additional full ledger passes.
+    assert len(calls) == 1
 
 
 def test_result_endpoint_shape_periods_and_drilldown(tmp_path, sample_kmy_bytes):
