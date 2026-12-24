@@ -866,6 +866,19 @@ def calculate_ledger(
     end_security_lots = copy.deepcopy(security_lots)
     end_cash_lots = copy.deepcopy(cash_lots)
 
+    security_cost_basis: dict[str, Fraction] = {}
+    for (_, security_id), lots in end_security_lots.items():
+        active = [lot for lot in lots if lot.qty > 0]
+        if not active:
+            continue
+        piece = sum(
+            (lot.qty * lot.price_ccy * lot.fx_buy for lot in active),
+            Fraction(0),
+        )
+        security_cost_basis[security_id] = (
+            security_cost_basis.get(security_id, Fraction(0)) + piece
+        )
+
     def snapshot(
         security_lot_map: Mapping[tuple[str, str], list[_SecurityLot]],
         cash_lot_map: Mapping[tuple[str, str], list[_CashLot]],
@@ -1141,7 +1154,117 @@ def calculate_ledger(
         warnings=warnings,
         entity_v_start=start_entity_values,
         entity_v_end=end_entity_values,
+        open_cost_basis=security_cost_basis,
     )
 
 
-__all__ = ["calculate_ledger"]
+def _latest_raw_date(raw: RawFile) -> date:
+    candidates = [
+        tx.post_date for tx in raw.transactions if tx.post_date is not None
+    ]
+    for pair in raw.prices:
+        for price in pair.prices:
+            if price.date is not None:
+                candidates.append(price.date)
+    if candidates:
+        return max(candidates)
+    if raw.data_max is not None:
+        return raw.data_max
+    return date.min
+
+
+def _is_deposit_account(
+    account: RawAccount, roles: Mapping[str, AccountRole | str]
+) -> bool:
+    role = _role_value(roles.get(account.id))
+    if role == AccountRole.DEPOSIT.value:
+        return True
+    if role is not None:
+        return False
+    return account.type_code == _DEPOSIT_ACCOUNT_TYPE
+
+
+def open_cost_basis(
+    raw: RawFile,
+    roles: Mapping[str, AccountRole | str],
+    price_book: PriceBook,
+    scope: ScopeMode,
+    end: date | None = None,
+    *,
+    as_of: date | None = None,
+) -> dict[str, Fraction]:
+    """Return open FIFO security cost basis in base currency as of ``end``."""
+    if end is None:
+        end = as_of
+    if end is None:
+        end = _latest_raw_date(raw)
+    ledger = calculate_ledger(raw, roles, price_book, scope, None, end)
+    return dict(ledger.open_cost_basis)
+
+
+def deposit_principal(
+    raw: RawFile,
+    roles: Mapping[str, AccountRole | str],
+    price_book: PriceBook,
+    scope: ScopeMode,
+    end: date | None = None,
+    *,
+    as_of: date | None = None,
+) -> dict[str, Fraction]:
+    """Return net external principal contributed to deposit accounts in scope."""
+    if end is None:
+        end = as_of
+    if end is None:
+        end = _latest_raw_date(raw)
+    accounts = {account.id: account for account in raw.accounts}
+    scope_ids = scope_accounts(roles, scope)
+    account_ids = {
+        account_id
+        for account_id in scope_ids
+        if account_id in accounts
+        and _is_deposit_account(accounts[account_id], roles)
+    }
+    totals: dict[str, Fraction] = {
+        account_id: Fraction(0) for account_id in sorted(account_ids)
+    }
+    if not totals:
+        return totals
+
+    ordered: list[tuple[date, int, RawTransaction]] = []
+    for index, tx in enumerate(raw.transactions):
+        if tx.post_date is None or tx.post_date > end:
+            continue
+        if not any(split.account_id in totals for split in tx.splits):
+            continue
+        ordered.append((tx.post_date, index, tx))
+    ordered.sort(key=lambda entry: (entry[0], entry[1]))
+
+    for tx_date, _, tx in ordered:
+        classification = classify_transaction(tx, accounts, roles)
+        if classification.kind is not TxKind.TRANSFER:
+            continue
+        commodity = tx.commodity or raw.base_currency
+        fx_tx_quote = price_book.fx_quote(commodity, tx_date)
+        if fx_tx_quote is None or fx_tx_quote.value == 0:
+            continue
+        for split in tx.splits:
+            if split.account_id not in totals:
+                continue
+            account = accounts[split.account_id]
+            account_currency = account.currency or raw.base_currency
+            if split.shares != 0:
+                fx_account = price_book.fx_quote(account_currency, tx_date)
+                if fx_account is None or fx_account.value == 0:
+                    continue
+                delta_base = split.shares * fx_account.value
+            else:
+                delta_base = split.value * fx_tx_quote.value
+            totals[split.account_id] += delta_base
+    return totals
+
+
+__all__ = [
+    "calculate_ledger",
+    "deposit_principal",
+    "open_cost_basis",
+]

@@ -217,6 +217,7 @@ class LedgerResult:
     entity_v_end: dict[tuple[str, str], Fraction | None] = field(
         default_factory=dict
     )
+    open_cost_basis: dict[str, Fraction] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -271,3 +272,76 @@ class PeriodRow:
     withdrawals: Fraction
     result: Fraction | None
     xirr: float | None
+
+
+@dataclass
+class MonthlyPassiveRow:
+    month: str
+    gross: Fraction
+    net: Fraction | None
+    tax: Fraction
+    status: Literal["fact", "estimate"]
+
+
+@dataclass
+class CalendarEvent:
+    date: date
+    kind: Literal["dividend", "coupon", "deposit_interest", "deposit_end"]
+    entity_type: Literal["security", "deposit"]
+    entity_id: str
+    name: str
+    amount: Fraction
+    status: Literal["estimate"]
+    source: Literal["history", "params"]
+
+
+@dataclass
+class PassiveFacts:
+    trailing_gross: Fraction
+    trailing_net: Fraction
+    trailing_tax: Fraction
+    trailing_fees: Fraction
+    dividends_gross: Fraction
+    coupons_gross: Fraction
+    deposit_interest_gross: Fraction
+    monthly_average_gross: Fraction
+    monthly: list[MonthlyPassiveRow]
+
+
+@dataclass
+class PassiveForecast:
+    gross_total: Fraction
+    monthly: list[MonthlyPassiveRow]
+    calendar: list[CalendarEvent]
+
+
+@dataclass
+class PassiveItemRow:
+    entity_type: Literal["security", "deposit"]
+    entity_id: str
+    name: str
+    kind: Literal["dividend", "coupon", "deposit_interest", "none"]
+    payments_per_year: int | None
+    last_payment_date: date | None
+    last_payment_gross: Fraction | None
+    trailing_gross: Fraction
+    trailing_net: Fraction
+    trailing_tax: Fraction
+    yield_on_cost: Fraction | None
+    next_expected_date: date | None
+    next_expected_gross: Fraction | None
+    forecast_12m_gross: Fraction
+    status: Literal[
+        "ok", "estimate_by_history", "no_history", "matured", "no_params"
+    ]
+
+
+@dataclass
+class PassiveIncomeReport:
+    as_of: date
+    fact_window_start: date
+    forecast_window_end: date
+    facts: PassiveFacts
+    forecast: PassiveForecast
+    items: list[PassiveItemRow]
+    warnings: list[str]
