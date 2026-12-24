@@ -651,6 +651,7 @@ def calculate_ledger(
         fxtx = fx_tx.value
 
         if in_interval:
+            outside_asset_sum = Fraction(0)
             has_outside_asset = False
             for split in splits:
                 account = accounts.get(split.account_id)
@@ -660,23 +661,20 @@ def calculate_ledger(
                     and classify_category(account) == "asset"
                 ):
                     has_outside_asset = True
-                    break
+                    outside_asset_sum += split.value * fxtx
             if has_outside_asset:
-                net_scope = sum(
-                    (
-                        split.value * fxtx
-                        for split in splits
-                        if split.account_id in scope_assets
-                    ),
-                    Fraction(0),
-                )
-                if net_scope > 0:
-                    contributions += net_scope
+                # Net value entering the scope is the negative of the value
+                # posted to outside asset accounts. Non-asset splits (fees,
+                # taxes, income/expense categories) are result components, not
+                # part of the external flow itself.
+                net_external = -outside_asset_sum
+                if net_external > 0:
+                    contributions += net_external
                     external_flows.append(
-                        FlowRow(tx_date, tx.id, net_scope, "contribution")
+                        FlowRow(tx_date, tx.id, net_external, "contribution")
                     )
-                elif net_scope < 0:
-                    amount = -net_scope
+                elif net_external < 0:
+                    amount = -net_external
                     withdrawals += amount
                     external_flows.append(
                         FlowRow(tx_date, tx.id, amount, "withdrawal")

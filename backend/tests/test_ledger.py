@@ -847,6 +847,99 @@ def test_external_flows_require_non_category_outside_account():
     assert res.v_end + res.withdrawals - res.v_start - res.contributions == 400
 
 
+def test_external_flow_with_fee_and_tax_reconciles():
+    raw = _raw(
+        (
+            _account("A_CASH", "1", "Cash"),
+            _account("A_EXT", "1", "External Bank"),
+            _account("A_FEE", "13", "Комиссия"),
+            _account("A_TAX", "13", "Tax"),
+        ),
+        transactions=(
+            _tx(
+                "T_WITHDRAW_FEE",
+                date(2026, 2, 1),
+                (
+                    _split("S1", "A_CASH", Fraction(-1000), Fraction(-1000)),
+                    _split("S2", "A_EXT", Fraction(990), Fraction(990)),
+                    _split("S3", "A_FEE", Fraction(10)),
+                ),
+            ),
+            _tx(
+                "T_CONTRIB_TAX",
+                date(2026, 3, 1),
+                (
+                    _split("S1", "A_EXT", Fraction(-1000), Fraction(-1000)),
+                    _split("S2", "A_CASH", Fraction(990), Fraction(990)),
+                    _split("S3", "A_TAX", Fraction(10)),
+                ),
+            ),
+        ),
+    )
+    roles = {
+        "A_CASH": AccountRole.PORTFOLIO,
+        "A_EXT": AccountRole.OTHER,
+        "A_FEE": AccountRole.OTHER,
+        "A_TAX": AccountRole.OTHER,
+    }
+    res = _run(raw, roles)
+    assert res.v_end == -10
+    assert res.contributions == 1000
+    assert res.withdrawals == 990
+    assert [(f.tx_id, f.kind, f.amount) for f in res.external_flows] == [
+        ("T_WITHDRAW_FEE", "withdrawal", 990),
+        ("T_CONTRIB_TAX", "contribution", 1000),
+    ]
+    assert res.components["fees"] == -10
+    assert res.components["taxes"] == -10
+    assert res.components["other_income"] == 0
+    assert res.v_end + res.withdrawals - res.v_start - res.contributions == sum(
+        res.components.values()
+    )
+
+
+def test_dividend_paid_to_outside_cash_is_withdrawal_and_reconciles():
+    raw = _raw(
+        (
+            _account("A_SEC", "15", "E1 Shares", currency="E1"),
+            _account("A_EXT", "1", "External Cash"),
+            _account("A_INC", "12", "Дивиденды"),
+            _account("A_TAX", "13", "Налог"),
+        ),
+        securities=(_security("E1"),),
+        transactions=(
+            _tx(
+                "T_DIV_OUT",
+                date(2026, 4, 1),
+                (
+                    _split("S1", "A_SEC", Fraction(0), Fraction(0), Fraction(1), "Dividend"),
+                    _split("S2", "A_EXT", Fraction(80), Fraction(80)),
+                    _split("S3", "A_INC", Fraction(-100)),
+                    _split("S4", "A_TAX", Fraction(20)),
+                ),
+            ),
+        ),
+    )
+    roles = {
+        "A_SEC": AccountRole.PORTFOLIO,
+        "A_EXT": AccountRole.OTHER,
+        "A_INC": AccountRole.OTHER,
+        "A_TAX": AccountRole.OTHER,
+    }
+    res = _run(raw, roles)
+    assert res.v_end == 0
+    assert res.withdrawals == 80
+    assert res.contributions == 0
+    assert [(f.tx_id, f.kind, f.amount) for f in res.external_flows] == [
+        ("T_DIV_OUT", "withdrawal", 80)
+    ]
+    assert res.components["dividends"] == 100
+    assert res.components["taxes"] == -20
+    assert res.v_end + res.withdrawals - res.v_start - res.contributions == sum(
+        res.components.values()
+    )
+
+
 def test_repository_sample_ledger_reconciles_without_unvalued_warnings(sample_kmy_bytes):
     raw = parse_kmy_xml(sample_kmy_bytes)
     roles = default_role_hints(raw)
