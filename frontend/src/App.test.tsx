@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { formatMoney, formatPercent } from "./format";
@@ -79,6 +80,63 @@ describe("App shell", () => {
     }
     expect(screen.queryByRole("button", { name: "Портфель" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Импорт" })).toBeInTheDocument();
+  });
+
+  it("keeps all navigation tabs keyboard-focusable without dangling aria-controls", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const importTab = await screen.findByRole("tab", { name: "Импорт" });
+    const names = [
+      "Импорт",
+      "Результат",
+      "Пассивный доход",
+      "Вклады",
+      "Настройки",
+    ];
+    for (const name of names) {
+      const tab = screen.getByRole("tab", { name });
+      expect(tab).not.toHaveAttribute("aria-controls");
+      expect(tab.tabIndex).toBeGreaterThanOrEqual(0);
+    }
+    importTab.focus();
+    expect(importTab).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("tab", { name: "Результат" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("tab", { name: "Пассивный доход" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("tab", { name: "Вклады" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("tab", { name: "Настройки" })).toHaveFocus();
+  });
+
+  it("shows reload errors and progress while keeping the loaded shell", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const resultTab = await screen.findByRole("tab", { name: "Результат" });
+    fireEvent.click(resultTab);
+    let rejectReload: (reason?: unknown) => void = () => {};
+    mockApi.status.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectReload = reject;
+        }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Обновить статус" }));
+    expect(screen.getByText("Обновление…")).toBeInTheDocument();
+
+    await act(async () => {
+      rejectReload(new Error("Сервер недоступен при обновлении"));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Не удалось загрузить состояние приложения: Сервер недоступен при обновлении.",
+    );
+    expect(screen.getByRole("tab", { name: "Результат" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Портфель" })).toBeInTheDocument();
   });
 });
 

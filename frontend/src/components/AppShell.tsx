@@ -18,6 +18,7 @@ export interface AppShellProps {
   scope: Scope;
   onScope: (scope: Scope) => void;
   hasWarnings: boolean;
+  onReload?: () => void | Promise<void>;
 }
 
 export function AppShell({
@@ -28,6 +29,7 @@ export function AppShell({
   scope,
   onScope,
   hasWarnings,
+  onReload,
 }: AppShellProps) {
   const showScope = loaded && (page === "result" || page === "passive");
   return (
@@ -38,6 +40,15 @@ export function AppShell({
           <span className="warning-badge" role="status">
             Есть предупреждения импорта
           </span>
+        ) : null}
+        {onReload ? (
+          <button
+            type="button"
+            className="reload-button"
+            onClick={() => void onReload()}
+          >
+            Обновить статус
+          </button>
         ) : null}
       </header>
       <nav aria-label="Разделы приложения">
@@ -51,8 +62,6 @@ export function AppShell({
                 type="button"
                 role="tab"
                 aria-selected={selected}
-                aria-controls={`panel-${tab.id}`}
-                tabIndex={selected ? 0 : -1}
                 className={selected ? "nav-tab active" : "nav-tab"}
                 onClick={() => onPage(tab.id)}
               >

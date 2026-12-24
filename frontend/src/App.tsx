@@ -94,7 +94,21 @@ export default function App() {
       scope={scope}
       onScope={setScope}
       hasWarnings={hasWarnings}
+      onReload={loadStatus}
     >
+      {error ? (
+        <div className="app-error-banner" role="alert">
+          <p>Не удалось загрузить состояние приложения: {error}.</p>
+          <button type="button" onClick={() => void loadStatus()}>
+            Повторить
+          </button>
+        </div>
+      ) : null}
+      {loading ? (
+        <p className="app-refreshing" role="status">
+          Обновление…
+        </p>
+      ) : null}
       {content}
     </AppShell>
   );
