@@ -14,6 +14,8 @@ from fastapi import APIRouter, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
+from starlette.formparsers import MultiPartParser
 
 from backend.app.config_store import ConfigStore
 from backend.app.gpg_decrypt import KmyDecryptError, MAX_KMY_BYTES
@@ -25,6 +27,7 @@ from backend.app.models import (
     AppConfig,
     DepositParams,
     ImportReport,
+    PassiveItemRow,
     RawFile,
     RoleResolution,
 )
@@ -55,10 +58,26 @@ from backend.app.schemas import (
 from backend.app.session_store import SessionStore
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+MULTIPART_SPOOL_MAX_SIZE = MAX_KMY_BYTES + 1024 * 1024
+_DEPOSIT_PAYMENTS_PER_YEAR = {
+    "monthly": 12,
+    "quarterly": 4,
+    "semiannual": 2,
+    "end": 1,
+}
 _CATEGORY_TYPES = frozenset({"12", "13"})
 _SCOPES = frozenset({"portfolio", "deposits", "combined"})
 _PRESETS = frozenset({"all", "current_year", "custom"})
 _VALID_ROLES = frozenset(role.value for role in AccountRole)
+
+
+def _configure_multipart_spool() -> None:
+    """Keep accepted uploads in memory instead of spooling XML to disk."""
+    if MultiPartParser.spool_max_size < MULTIPART_SPOOL_MAX_SIZE:
+        MultiPartParser.spool_max_size = MULTIPART_SPOOL_MAX_SIZE
+
+
+_configure_multipart_spool()
 _IMPORT_ERROR = (
     "Не удалось импортировать файл. Проверьте, что это корректный файл "
     "KMyMoney (.kmy), или загрузите уже расшифрованный .kmy."
@@ -411,34 +430,87 @@ class AppState:
     # Deposits
     # ------------------------------------------------------------------
 
+    def _deposit_rows(
+        self,
+        passive_engine: PassiveIncomeEngine,
+        config: AppConfig,
+    ) -> dict[str, Any]:
+        assert (
+            self.raw is not None
+            and self.price_book is not None
+            and self.role_resolution is not None
+        )
+        report = passive_engine.report("deposits")
+        ledger = calculate_ledger(
+            self.raw,
+            self.role_resolution.roles,
+            self.price_book,
+            "deposits",
+            None,
+            report.as_of,
+        )
+        accounts = {account.id: account for account in self.raw.accounts}
+        report_items = {
+            item.entity_id: item
+            for item in report.items
+            if item.entity_type == "deposit"
+        }
+        deposit_ids = sorted(
+            account_id
+            for account_id, role in self.role_resolution.roles.items()
+            if role == AccountRole.DEPOSIT and account_id in accounts
+        )
+        for entity_id in report_items:
+            if entity_id not in deposit_ids:
+                deposit_ids.append(entity_id)
+        deposit_ids.sort()
+        items = []
+        for account_id in deposit_ids:
+            account = accounts.get(account_id)
+            params = config.deposits.get(account_id)
+            item = report_items.get(account_id)
+            if item is None:
+                if params is None:
+                    status = "no_params"
+                    payments_per_year = None
+                else:
+                    status = (
+                        "matured"
+                        if params.end_date <= report.as_of
+                        else "ok"
+                    )
+                    payments_per_year = _DEPOSIT_PAYMENTS_PER_YEAR.get(
+                        params.frequency
+                    )
+                zero = Fraction(0)
+                item = PassiveItemRow(
+                    entity_type="deposit",
+                    entity_id=account_id,
+                    name=account.name if account is not None else account_id,
+                    kind="deposit_interest",
+                    payments_per_year=payments_per_year,
+                    last_payment_date=None,
+                    last_payment_gross=None,
+                    trailing_gross=zero,
+                    trailing_net=zero,
+                    trailing_tax=zero,
+                    yield_on_cost=None,
+                    next_expected_date=None,
+                    next_expected_gross=None,
+                    forecast_12m_gross=zero,
+                    status=status,
+                )
+            balance = ledger.entity_v_end.get(
+                ("deposit", account_id), Fraction(0)
+            )
+            items.append(serialize_deposit_item(item, balance, params))
+        return {"as_of": report.as_of.isoformat(), "items": items}
+
     def deposits_view(self) -> dict[str, Any]:
         with self.lock:
             self._require_loaded()
-            assert (
-                self.raw is not None
-                and self.price_book is not None
-                and self.passive_engine is not None
-                and self.role_resolution is not None
-            )
-            report = self.passive_engine.report("deposits")
-            ledger = calculate_ledger(
-                self.raw,
-                self.role_resolution.roles,
-                self.price_book,
-                "deposits",
-                None,
-                report.as_of,
-            )
-            items = []
-            for item in report.items:
-                if item.entity_type != "deposit":
-                    continue
-                balance = ledger.entity_v_end.get(
-                    ("deposit", item.entity_id), Fraction(0)
-                )
-                params = self.config.deposits.get(item.entity_id)
-                items.append(serialize_deposit_item(item, balance, params))
-            return {"as_of": report.as_of.isoformat(), "items": items}
+            assert self.passive_engine is not None
+            return self._deposit_rows(self.passive_engine, self.config)
 
     def _require_deposit_account(self, account_id: str) -> None:
         assert self.raw is not None
@@ -474,12 +546,23 @@ class AppState:
         with self.lock:
             self._require_loaded()
             self._require_deposit_account(account_id)
+            assert (
+                self.raw is not None
+                and self.price_book is not None
+                and self.role_resolution is not None
+            )
             deposits = dict(self.config.deposits)
             deposits[account_id] = params
             new_config = self._copy_config(deposits=deposits)
-            self._save_config(new_config)
-            self._rebuild_passive_engine()
-            view = self.deposits_view()
+            # Build the new engine and validate the resulting item before
+            # touching config on disk or in memory.
+            new_passive_engine = PassiveIncomeEngine(
+                self.raw,
+                self.role_resolution.roles,
+                new_config,
+                self.price_book,
+            )
+            view = self._deposit_rows(new_passive_engine, new_config)
             item = next(
                 (
                     row
@@ -492,6 +575,8 @@ class AppState:
                 raise AccountNotFoundError(
                     f"Account {account_id!r} was not found"
                 )
+            self._save_config(new_config)
+            self.passive_engine = new_passive_engine
             return item
 
     def delete_deposit(self, account_id: str) -> dict[str, Any]:
@@ -644,6 +729,7 @@ def create_app(
     static_dir: Path | str | None = None,
 ) -> FastAPI:
     app_state = state if state is not None else AppState()
+    _configure_multipart_spool()
     app = FastAPI(
         title="KMyMoney Local Dashboard",
         docs_url=None,
@@ -660,21 +746,27 @@ def create_app(
     async def import_file(file: UploadFile | None = File(default=None)):
         if file is None:
             raise HTTPException(status_code=400, detail=_MISSING_FILE_ERROR)
-        if file.size is not None and file.size > MAX_KMY_BYTES:
-            await file.close()
-            raise HTTPException(status_code=413, detail=_TOO_LARGE_ERROR)
-        payload = bytearray()
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            payload.extend(chunk)
-            if len(payload) > MAX_KMY_BYTES:
-                await file.close()
-                raise HTTPException(status_code=413, detail=_TOO_LARGE_ERROR)
-        await file.close()
         try:
-            report = app_state.import_bytes(bytes(payload))
+            if file.size is not None and file.size > MAX_KMY_BYTES:
+                raise HTTPException(
+                    status_code=413, detail=_TOO_LARGE_ERROR
+                )
+            payload = bytearray()
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                payload.extend(chunk)
+                if len(payload) > MAX_KMY_BYTES:
+                    raise HTTPException(
+                        status_code=413, detail=_TOO_LARGE_ERROR
+                    )
+        finally:
+            await file.close()
+        try:
+            report = await run_in_threadpool(
+                app_state.import_bytes, bytes(payload)
+            )
         except (KmyDecryptError, KmyParseError):
             raise HTTPException(status_code=400, detail=_IMPORT_ERROR) from None
         return serialize_import_report(report)

@@ -1,20 +1,24 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import stat
+import threading
 from decimal import Decimal
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette import formparsers
 
 import backend.app.api as api_module
 import backend.app.importer as importer_module
 import backend.app.main as main_module
 from backend.app.api import AppState, create_app
-from backend.app.gpg_decrypt import KmyDecryptError
+from backend.app.gpg_decrypt import MAX_KMY_BYTES, KmyDecryptError
 
 
 def _app(tmp_path: Path) -> TestClient:
@@ -766,6 +770,173 @@ def test_config_path_env_and_default_and_run_environment(tmp_path, monkeypatch):
     main_module.run()
     assert called["host"] == "127.0.0.1"
     assert called["port"] == 8000
+
+
+def test_no_dated_deposit_account_crud_and_atomic_failure(tmp_path):
+    xml = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b"<KMYMONEY>"
+        b'<FILEINFO><VERSION id="5.2.2"/></FILEINFO>'
+        b'<KEYVALUEPAIRS><PAIR key="kmm-baseCurrency" value="RUB"/></KEYVALUEPAIRS>'
+        b'<CURRENCIES><CURRENCY id="RUB" name="Russian Ruble" symbol="R" type="1"/></CURRENCIES>'
+        b"<ACCOUNTS>"
+        b'<ACCOUNT id="A_EMPTY" parent="" type="2" name="Empty Deposit" '
+        b'currency="RUB" opened="2024-01-15"/>'
+        b"</ACCOUNTS>"
+        b"<TRANSACTIONS/>"
+        b"</KMYMONEY>"
+    )
+    state = AppState(config_path=tmp_path / "config.json")
+    client = TestClient(create_app(state), raise_server_exceptions=False)
+    imported = client.post(
+        "/api/import",
+        files={"file": ("no-dated.kmy", xml, "application/xml")},
+    )
+    assert imported.status_code == 200
+    assert imported.json()["counts"]["transactions"] == 0
+    status = client.get("/api/status").json()
+    assert status["data_min"] is None and status["data_max"] is None
+
+    listing = client.get("/api/deposits")
+    assert listing.status_code == 200
+    body = listing.json()
+    assert body["as_of"] == "2024-01-15"
+    assert len(body["items"]) == 1
+    item = body["items"][0]
+    assert item["account_id"] == "A_EMPTY"
+    assert item["name"] == "Empty Deposit"
+    assert item["balance"] == "0.00"
+    assert item["actual_trailing_gross"] == "0.00"
+    assert item["forecast_12m_gross"] == "0.00"
+    assert item["params"] is None
+    assert item["status"] == "no_params"
+
+    # A failure while computing the response must not mutate config/disk.
+    def fail_serialize(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    with pytest.MonkeyPatch.context() as scoped:
+        scoped.setattr(api_module, "serialize_deposit_item", fail_serialize)
+        failed = client.put(
+            "/api/deposits/A_EMPTY", json=_deposit_body()
+        )
+    assert failed.status_code == 500
+    assert not (tmp_path / "config.json").exists()
+    assert state.config.deposits == {}
+    assert client.get("/api/deposits").json()["items"][0]["params"] is None
+    assert client.get("/api/deposits").json()["items"][0]["status"] == "no_params"
+
+    dep = _deposit_body(
+        rate_annual="10",
+        start_date="2025-01-01",
+        end_date="2027-01-01",
+        frequency="quarterly",
+        capitalization=True,
+    )
+    saved = client.put("/api/deposits/A_EMPTY", json=dep)
+    assert saved.status_code == 200
+    item = saved.json()
+    assert item["account_id"] == "A_EMPTY"
+    assert item["status"] == "ok"
+    assert item["params"]["rate_annual"] == "10"
+    assert item["params"]["frequency"] == "quarterly"
+    cfg = json.loads((tmp_path / "config.json").read_text())
+    assert "A_EMPTY" in cfg["deposits"]
+
+    persisted = client.get("/api/deposits").json()["items"][0]
+    assert persisted["params"]["rate_annual"] == "10"
+    assert persisted["status"] == "ok"
+
+    assert client.delete("/api/deposits/A_EMPTY").status_code == 200
+    assert json.loads((tmp_path / "config.json").read_text())["deposits"] == {}
+    after_delete = client.get("/api/deposits").json()["items"][0]
+    assert after_delete["params"] is None
+    assert after_delete["status"] == "no_params"
+
+
+def test_import_runs_blocking_work_in_worker_thread(
+    tmp_path, sample_kmy_bytes, monkeypatch
+):
+    state = AppState(config_path=tmp_path / "config.json")
+    app = create_app(state)
+    real_import = state.import_bytes
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking_import(data):
+        started.set()
+        release.wait(timeout=2.0)
+        return real_import(data)
+
+    monkeypatch.setattr(state, "import_bytes", blocking_import)
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            task = asyncio.create_task(
+                client.post(
+                    "/api/import",
+                    files={
+                        "file": (
+                            "sample.kmy",
+                            sample_kmy_bytes,
+                            "application/xml",
+                        )
+                    },
+                )
+            )
+            for _ in range(200):
+                if started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert started.is_set()
+            status = await asyncio.wait_for(
+                client.get("/api/status"), timeout=1.0
+            )
+            assert status.status_code == 200
+            assert not task.done()
+            release.set()
+            response = await asyncio.wait_for(task, timeout=2.0)
+            assert response.status_code == 200
+            assert response.json()["counts"]["transactions"] > 0
+
+    asyncio.run(scenario())
+
+
+def test_large_upload_stays_in_memory_and_spool_threshold_above_limit(
+    tmp_path, sample_kmy_bytes, monkeypatch
+):
+    app = create_app(AppState(config_path=tmp_path / "config.json"))
+    assert api_module.MULTIPART_SPOOL_MAX_SIZE > MAX_KMY_BYTES
+    assert formparsers.MultiPartParser.spool_max_size > 128 * 1024 * 1024
+
+    created = []
+    real_factory = formparsers.SpooledTemporaryFile
+
+    def tracking_factory(*args, **kwargs):
+        handle = real_factory(*args, **kwargs)
+        created.append(handle)
+        return handle
+
+    big = sample_kmy_bytes.replace(
+        b"<KMYMONEY>",
+        b"<!--" + b"x" * (2 * 1024 * 1024) + b"--><KMYMONEY>",
+        1,
+    )
+    assert len(big) > 1024 * 1024
+    with monkeypatch.context() as scoped:
+        scoped.setattr(formparsers, "SpooledTemporaryFile", tracking_factory)
+        client = TestClient(app)
+        response = client.post(
+            "/api/import",
+            files={"file": ("big.kmy", big, "application/xml")},
+        )
+    assert response.status_code == 200
+    assert response.json()["counts"]["transactions"] > 0
+    assert created
+    assert all(not handle._rolled for handle in created)
 
 
 def test_empty_file_import_reports_and_endpoints_do_not_crash(tmp_path):
