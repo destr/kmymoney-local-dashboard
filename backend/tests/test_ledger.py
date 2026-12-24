@@ -5,7 +5,11 @@ import pytest
 
 from backend.app.classifier import classify_category, classify_transaction
 from backend.app.kmy_xml import parse_kmy_xml
-from backend.app.ledger import calculate_ledger
+from backend.app.ledger import (
+    calculate_ledger,
+    deposit_principal,
+    open_cost_basis,
+)
 from backend.app.models import (
     AccountRole,
     RawAccount,
@@ -1020,3 +1024,23 @@ def test_scope_excludes_category_accounts_even_if_role_config_mentions_them():
     assert res.v_start == 0
     assert res.v_end == 0
     assert res.components["other_income"] == 0
+
+
+def test_empty_raw_file_ledger_and_helpers_do_not_crash():
+    raw = _raw(())
+    assert raw.data_min is None and raw.data_max is None
+    roles: dict[str, AccountRole] = {}
+    price_book = PriceBook.from_raw(raw)
+    res = calculate_ledger(
+        raw, roles, price_book, "combined", None, date(1970, 1, 1)
+    )
+    assert res.v_start == 0
+    assert res.v_end == 0
+    assert res.components["dividends"] == 0
+    assert res.components["deposit_interest"] == 0
+    assert all(rows == [] for rows in res.component_rows.values())
+    assert res.external_flows == []
+    assert res.warnings == []
+    assert res.open_cost_basis == {}
+    assert open_cost_basis(raw, roles, price_book, "combined") == {}
+    assert deposit_principal(raw, roles, price_book, "combined") == {}

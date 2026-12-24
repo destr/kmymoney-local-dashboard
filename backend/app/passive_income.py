@@ -10,6 +10,7 @@ from fractions import Fraction
 from typing import Literal
 
 from backend.app.ledger import (
+    EMPTY_DATA_ANCHOR,
     calculate_ledger,
     deposit_principal,
     open_cost_basis,
@@ -61,6 +62,10 @@ class _IncomeEvent:
 
 def _shift_years(day: date, years: int) -> date:
     year = day.year + years
+    if year < 1:
+        return date.min
+    if year > 9999:
+        return date.max
     last_day = calendar.monthrange(year, day.month)[1]
     return date(year, day.month, min(day.day, last_day))
 
@@ -75,12 +80,20 @@ def _add_months(day: date, months: int) -> date:
 
 def trailing_12_months(as_of: date) -> tuple[date, date]:
     """Inclusive 12-month window ending at ``as_of``."""
-    return _shift_years(as_of, -1) + timedelta(days=1), as_of
+    shifted = _shift_years(as_of, -1)
+    start = shifted + timedelta(days=1)
+    if start > as_of:
+        start = as_of
+    return start, as_of
 
 
 def next_12_months(as_of: date) -> tuple[date, date]:
     """Inclusive next 12-month forecast window starting after ``as_of``."""
-    return as_of + timedelta(days=1), _shift_years(as_of, 1)
+    start = as_of + timedelta(days=1) if as_of < date.max else date.max
+    end = _shift_years(as_of, 1)
+    if end < start:
+        end = start
+    return start, end
 
 
 def _month_key(day: date) -> str:
@@ -98,7 +111,7 @@ def _month_keys(start: date, end: date) -> list[str]:
     return keys
 
 
-def _default_as_of(raw: RawFile) -> date:
+def _dated_as_of(raw: RawFile) -> date | None:
     candidates = [
         tx.post_date for tx in raw.transactions if tx.post_date is not None
     ]
@@ -110,7 +123,14 @@ def _default_as_of(raw: RawFile) -> date:
         return max(candidates)
     if raw.data_max is not None:
         return raw.data_max
-    return date.min
+    return None
+
+
+def _empty_data_anchor(raw: RawFile) -> date:
+    opened = [
+        account.opened for account in raw.accounts if account.opened is not None
+    ]
+    return max(opened) if opened else EMPTY_DATA_ANCHOR
 
 
 def _is_deposit_account(
@@ -174,7 +194,40 @@ class PassiveIncomeEngine:
         self, scope: ScopeMode, as_of: date | None = None
     ) -> PassiveIncomeReport:
         if as_of is None:
-            as_of = _default_as_of(self.raw)
+            detected_as_of = _dated_as_of(self.raw)
+            if detected_as_of is None:
+                anchor = _empty_data_anchor(self.raw)
+                fact_start, _ = trailing_12_months(anchor)
+                _, forecast_end = next_12_months(anchor)
+                zero = Fraction(0)
+                return PassiveIncomeReport(
+                    as_of=anchor,
+                    fact_window_start=fact_start,
+                    forecast_window_end=forecast_end,
+                    facts=PassiveFacts(
+                        trailing_gross=zero,
+                        trailing_net=zero,
+                        trailing_tax=zero,
+                        trailing_fees=zero,
+                        dividends_gross=zero,
+                        coupons_gross=zero,
+                        deposit_interest_gross=zero,
+                        monthly_average_gross=zero,
+                        monthly=[],
+                    ),
+                    forecast=PassiveForecast(
+                        gross_total=zero,
+                        monthly=[],
+                        calendar=[],
+                    ),
+                    items=[],
+                    warnings=[
+                        "No dated transactions or prices found in file; "
+                        f"empty passive income report anchored at "
+                        f"{anchor.isoformat()}"
+                    ],
+                )
+            as_of = detected_as_of
         fact_start, _ = trailing_12_months(as_of)
         forecast_start, forecast_end = next_12_months(as_of)
 

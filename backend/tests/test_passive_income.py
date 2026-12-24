@@ -432,6 +432,9 @@ def test_windows_clamp_day_of_month_across_leap_year():
         date(2025, 1, 16),
         date(2026, 1, 15),
     )
+    # Extreme dates must not raise when computing windows.
+    assert trailing_12_months(date.min) == (date.min, date.min)
+    assert next_12_months(date.max) == (date.max, date.max)
 
 
 def test_as_of_defaults_to_max_file_date_not_today(passive_fixture, engine):
@@ -954,5 +957,85 @@ def test_yield_on_cost_is_none_without_deposit_principal():
     assert item.yield_on_cost is None
     assert item.status == "no_params"
     assert deposit_principal(raw, roles, price_book, "deposits") == {
+        "A_DEP": Fraction(0)
+    }
+
+
+def test_empty_raw_file_default_report_is_empty_with_warning():
+    raw = _raw((), securities=(), prices=(), transactions=())
+    assert raw.data_min is None and raw.data_max is None
+    price_book = PriceBook.from_raw(raw)
+    engine = PassiveIncomeEngine(raw, {}, AppConfig(), price_book)
+
+    rep = engine.report("combined")
+
+    assert rep.warnings
+    assert "no dated" in rep.warnings[0].lower()
+    assert rep.as_of == date(1970, 1, 1)
+    assert rep.fact_window_start == date(1969, 1, 2)
+    assert rep.forecast_window_end == date(1971, 1, 1)
+    assert rep.facts.trailing_gross == 0
+    assert rep.facts.trailing_net == 0
+    assert rep.facts.trailing_tax == 0
+    assert rep.facts.trailing_fees == 0
+    assert rep.facts.dividends_gross == 0
+    assert rep.facts.coupons_gross == 0
+    assert rep.facts.deposit_interest_gross == 0
+    assert rep.facts.monthly_average_gross == 0
+    assert rep.facts.monthly == []
+    assert rep.forecast.gross_total == 0
+    assert rep.forecast.monthly == []
+    assert rep.forecast.calendar == []
+    assert rep.items == []
+    assert rep.facts.trailing_gross == sum(
+        (row.gross for row in rep.facts.monthly), Fraction(0)
+    )
+    assert rep.forecast.gross_total == sum(
+        (row.gross for row in rep.forecast.monthly), Fraction(0)
+    )
+
+
+def test_no_dated_raw_with_accounts_uses_opening_anchor_and_stays_empty():
+    accounts = (
+        _account("A_DEP", "2", "Deposit"),
+        _account("A_SEC", "15", "Shares", "E1"),
+    )
+    raw = _raw(
+        accounts,
+        securities=(_security("E1", "Example Corp"),),
+        prices=(),
+        transactions=(),
+    )
+    assert raw.data_min is None and raw.data_max is None
+    roles = {
+        "A_DEP": AccountRole.DEPOSIT,
+        "A_SEC": AccountRole.PORTFOLIO,
+    }
+    config = AppConfig(
+        deposits={
+            "A_DEP": DepositParams(
+                rate_annual=Fraction(10),
+                start_date=date(2026, 1, 1),
+                end_date=date(2027, 1, 1),
+                frequency="monthly",
+                capitalization=False,
+            )
+        }
+    )
+    price_book = PriceBook.from_raw(raw)
+    engine = PassiveIncomeEngine(raw, roles, config, price_book)
+
+    rep = engine.report("combined")
+
+    assert rep.warnings
+    assert rep.as_of == date(2020, 1, 1)
+    assert rep.facts.trailing_gross == 0
+    assert rep.facts.monthly == []
+    assert rep.forecast.gross_total == 0
+    assert rep.forecast.monthly == []
+    assert rep.forecast.calendar == []
+    assert rep.items == []
+    assert open_cost_basis(raw, roles, price_book, "combined") == {}
+    assert deposit_principal(raw, roles, price_book, "combined") == {
         "A_DEP": Fraction(0)
     }

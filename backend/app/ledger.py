@@ -28,6 +28,7 @@ from backend.app.roles import scope_accounts
 
 _SECURITY_ACCOUNT_TYPE = "15"
 _DEPOSIT_ACCOUNT_TYPE = "2"
+EMPTY_DATA_ANCHOR = date(1970, 1, 1)
 
 _CONSOLIDATION_MARKERS = (
     "split",
@@ -1170,7 +1171,7 @@ def _latest_raw_date(raw: RawFile) -> date:
         return max(candidates)
     if raw.data_max is not None:
         return raw.data_max
-    return date.min
+    return EMPTY_DATA_ANCHOR
 
 
 def _is_deposit_account(
@@ -1264,6 +1265,7 @@ def deposit_principal(
 
 
 __all__ = [
+    "EMPTY_DATA_ANCHOR",
     "calculate_ledger",
     "deposit_principal",
     "open_cost_basis",
