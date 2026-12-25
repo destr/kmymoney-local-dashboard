@@ -59,6 +59,24 @@ def test_detect_source_recognizes_kmy_xml_and_defaults_to_pgp():
     assert detect_source(b"") == "pgp"
 
 
+def test_detect_source_recognizes_kmymoney_file_root_and_real_header():
+    real_header = (
+        b'<?xml version="1.0" encoding="UTF-8"?>\n'
+        b"<!DOCTYPE KMYMONEY-FILE>\n"
+        b"<KMYMONEY-FILE><ACCOUNTS/><TRANSACTIONS/></KMYMONEY-FILE>"
+    )
+    assert detect_source(real_header) == "xml"
+    assert decode_kmy(real_header) == (real_header, "xml")
+
+    assert detect_source(b"<KMYMONEY-FILE/>") == "xml"
+    assert detect_source(b"  \n<KMYMONEY-FILE><ACCOUNTS/></KMYMONEY-FILE>") == "xml"
+    assert detect_source(b"\xef\xbb\xbf<?xml version='1.0'?><KMYMONEY-FILE/>") == "xml"
+    assert detect_source(b"<?xml version='1.0'?><KMYMONEY-FILE/>") == "xml"
+    assert detect_source(b"<KMYMONEY-FILE_OTHER/>") == "pgp"
+    assert detect_source(b"<?xml version='1.0'?><!DOCTYPE foo><foo/>") == "pgp"
+    assert detect_source(b"<KMYMONEY-FILE-EXTRA/>") == "pgp"
+
+
 def test_xml_passes_through_unchanged_with_whitespace_and_bom():
     xml_data = b"\xef\xbb\xbf  <?xml version='1.0'?>\n<KMYMONEY/>"
     assert decode_kmy(xml_data) == (xml_data, "xml")

@@ -80,15 +80,89 @@ def test_missing_base_currency_warns_and_falls_back_only_with_rub():
         b"",
         b"not xml at all",
         b"<KMYMONEY><ACCOUNTS></KMYMONEY>",
-        b"<!DOCTYPE KMYMONEY><KMYMONEY><ACCOUNTS/><TRANSACTIONS/></KMYMONEY>",
-        b'<!doctype KMYMONEY><KMYMONEY><ACCOUNTS/><TRANSACTIONS/></KMYMONEY>',
         b'<!ENTITY x "y"><KMYMONEY><ACCOUNTS/><TRANSACTIONS/></KMYMONEY>',
+        b"<!DOCTYPE OTHER><KMYMONEY><ACCOUNTS/><TRANSACTIONS/></KMYMONEY>",
+        b'<!DOCTYPE KMYMONEY SYSTEM "http://evil.dtd"><KMYMONEY><ACCOUNTS/><TRANSACTIONS/></KMYMONEY>',
+        b'<!DOCTYPE KMYMONEY PUBLIC "-//x" "http://evil.dtd"><KMYMONEY><ACCOUNTS/><TRANSACTIONS/></KMYMONEY>',
+        b"<!DOCTYPE KMYMONEY [<!ENTITY x 'y'>]><KMYMONEY><ACCOUNTS/><TRANSACTIONS/></KMYMONEY>",
+        b"<!DOCTYPE KMYMONEY-FILE SYSTEM 'x'><KMYMONEY-FILE><ACCOUNTS/><TRANSACTIONS/></KMYMONEY-FILE>",
         b"<NOTKMYMONEY><ACCOUNTS/><TRANSACTIONS/></NOTKMYMONEY>",
     ],
 )
 def test_malformed_unsafe_or_wrong_root_xml_raises(payload):
     with pytest.raises(KmyParseError):
         parse_kmy_xml(payload)
+
+
+def test_parse_kmymoney_file_root_with_real_header_and_doctype():
+    xml = (
+        b'<?xml version="1.0" encoding="UTF-8"?>\n'
+        b"<!DOCTYPE KMYMONEY-FILE>\n"
+        b"<KMYMONEY-FILE>"
+        b'<FILEINFO><VERSION id="5.2.2"/></FILEINFO>'
+        b'<KEYVALUEPAIRS><PAIR key="kmm-baseCurrency" value="RUB"/></KEYVALUEPAIRS>'
+        b"<ACCOUNTS/><SECURITIES/><CURRENCIES/><PRICES/><TRANSACTIONS/>"
+        b"</KMYMONEY-FILE>"
+    )
+    raw = parse_kmy_xml(xml)
+    assert raw.file_version == "5.2.2"
+    assert raw.base_currency == "RUB"
+    assert raw.warnings == ()
+
+
+def test_parse_legacy_doctype_kmymoney_is_allowed():
+    xml = (
+        b"<!DOCTYPE KMYMONEY>"
+        b"<KMYMONEY><ACCOUNTS/><TRANSACTIONS/></KMYMONEY>"
+    )
+    raw = parse_kmy_xml(xml)
+    assert raw.accounts == ()
+    assert raw.transactions == ()
+
+
+def test_parse_parentaccount_attribute_with_legacy_parent_fallback():
+    xml = (
+        b"<KMYMONEY>"
+        b'<FILEINFO><VERSION id="1"/></FILEINFO>'
+        b'<KEYVALUEPAIRS><PAIR key="kmm-baseCurrency" value="RUB"/></KEYVALUEPAIRS>'
+        b"<ACCOUNTS>"
+        b'<ACCOUNT id="A1" parentaccount="" type="7" name="Brokerage"/>'
+        b'<ACCOUNT id="A2" parentaccount="A1" type="1" name="Cash"/>'
+        b'<ACCOUNT id="A3" parent="A1" type="15" name="Shares"/>'
+        b"</ACCOUNTS>"
+        b"<TRANSACTIONS/>"
+        b"</KMYMONEY>"
+    )
+    raw = parse_kmy_xml(xml)
+    assert [a.parent_id for a in raw.accounts] == ["", "A1", "A1"]
+
+
+def test_parse_trading_currency_attribute_variants():
+    def build(attr: bytes) -> bytes:
+        return (
+            b"<KMYMONEY>"
+            b'<FILEINFO><VERSION id="1"/></FILEINFO>'
+            b'<KEYVALUEPAIRS><PAIR key="kmm-baseCurrency" value="RUB"/></KEYVALUEPAIRS>'
+            b"<ACCOUNTS/>"
+            b'<SECURITIES><SECURITY id="E1" name="X" symbol="X" type="1" '
+            + attr
+            + b"/></SECURITIES>"
+            b"<TRANSACTIONS/>"
+            b"</KMYMONEY>"
+        )
+
+    assert (
+        parse_kmy_xml(build(b'trading-currency="USD"')).securities[0].trading_currency
+        == "USD"
+    )
+    assert (
+        parse_kmy_xml(build(b'tradingcurrency="USD"')).securities[0].trading_currency
+        == "USD"
+    )
+    assert (
+        parse_kmy_xml(build(b'tradingCurrency="USD"')).securities[0].trading_currency
+        == "USD"
+    )
 
 
 def test_missing_required_sections_raise_but_empty_ones_are_accepted():

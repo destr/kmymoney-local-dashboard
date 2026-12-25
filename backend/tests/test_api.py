@@ -942,8 +942,8 @@ def test_large_upload_stays_in_memory_and_spool_threshold_above_limit(
         return handle
 
     big = sample_kmy_bytes.replace(
-        b"<KMYMONEY>",
-        b"<!--" + b"x" * (2 * 1024 * 1024) + b"--><KMYMONEY>",
+        b"<KMYMONEY-FILE>",
+        b"<!--" + b"x" * (2 * 1024 * 1024) + b"--><KMYMONEY-FILE>",
         1,
     )
     assert len(big) > 1024 * 1024

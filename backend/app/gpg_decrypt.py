@@ -10,7 +10,7 @@ from backend.app.models import SourceFormat
 
 MAX_KMY_BYTES = 128 * 1024 * 1024
 _UTF8_BOM = b"\xef\xbb\xbf"
-_KMY_ROOT_RE = re.compile(rb"<KMYMONEY(?:[\s/>]|$)")
+_KMY_ROOT_RE = re.compile(rb"<KMYMONEY(?:-FILE)?(?:[\s/>]|$)")
 _GPG_ENV_KEYS = (
     "DISPLAY",
     "WAYLAND_DISPLAY",

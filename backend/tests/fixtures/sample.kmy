@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<KMYMONEY>
+<!DOCTYPE KMYMONEY-FILE>
+<KMYMONEY-FILE>
   <FILEINFO>
     <VERSION id="1"/>
     <CREATION_DATE date="2024-01-01"/>
@@ -8,15 +9,15 @@
     <PAIR key="kmm-baseCurrency" value="RUB"/>
   </KEYVALUEPAIRS>
   <ACCOUNTS>
-    <ACCOUNT id="A1" parent="" type="7" name="Brokerage" currency="RUB" opened="2024-01-01"/>
-    <ACCOUNT id="A2" parent="A1" type="15" name="E1 Shares" currency="E1" opened="2024-01-01"/>
-    <ACCOUNT id="A3" parent="A1" type="1" name="Broker Cash RUB" currency="RUB" opened="2024-01-01"/>
-    <ACCOUNT id="A4" parent="" type="2" name="Savings Deposit" currency="RUB" opened="2024-01-01"/>
-    <ACCOUNT id="A5" parent="" type="12" name="Dividend Income" currency="RUB" opened="2024-01-01"/>
-    <ACCOUNT id="A6" parent="" type="13" name="Tax Expense" currency="RUB" opened="2024-01-01"/>
+    <ACCOUNT id="A1" parentaccount="" type="7" name="Brokerage" currency="RUB" opened="2024-01-01"/>
+    <ACCOUNT id="A2" parentaccount="A1" type="15" name="E1 Shares" currency="E1" opened="2024-01-01"/>
+    <ACCOUNT id="A3" parentaccount="A1" type="1" name="Broker Cash RUB" currency="RUB" opened="2024-01-01"/>
+    <ACCOUNT id="A4" parentaccount="" type="2" name="Savings Deposit" currency="RUB" opened="2024-01-01"/>
+    <ACCOUNT id="A5" parentaccount="" type="12" name="Dividend Income" currency="RUB" opened="2024-01-01"/>
+    <ACCOUNT id="A6" parentaccount="" type="13" name="Tax Expense" currency="RUB" opened="2024-01-01"/>
   </ACCOUNTS>
   <SECURITIES>
-    <SECURITY id="E1" name="Example Corp" symbol="EXMP" type="1" tradingcurrency="RUB"/>
+    <SECURITY id="E1" name="Example Corp" symbol="EXMP" type="1" trading-currency="RUB"/>
   </SECURITIES>
   <CURRENCIES>
     <CURRENCY id="RUB" name="Russian Ruble" symbol="&#8381;" type="1"/>
@@ -55,4 +56,4 @@
       </SPLITS>
     </TRANSACTION>
   </TRANSACTIONS>
-</KMYMONEY>
+</KMYMONEY-FILE>

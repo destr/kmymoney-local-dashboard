@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from fractions import Fraction
+import re
 import xml.etree.ElementTree as ET
 
 from backend.app.models import (
@@ -23,19 +24,39 @@ class KmyParseError(Exception):
     """Raised when KMyMoney input is malformed or unsafe to parse."""
 
 
+_BENIGN_DOCTYPE_RE = re.compile(
+    rb"<!DOCTYPE\s+KMYMONEY(?:-FILE)?\s*>", re.IGNORECASE
+)
+
+
 def _payload(data: bytes) -> bytes:
     if not isinstance(data, (bytes, bytearray, memoryview)):
         raise KmyParseError("KMyMoney XML input must be bytes")
     payload = bytes(data)
     upper = payload.upper()
-    if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
+    if b"<!ENTITY" in upper:
         raise KmyParseError("XML DOCTYPE and ENTITY declarations are not allowed")
+    if b"<!DOCTYPE" in upper:
+        # Only the benign, internal-free KMyMoney DOCTYPE is allowed; strip it
+        # so ElementTree never has to process an external/internal subset.
+        stripped = _BENIGN_DOCTYPE_RE.sub(b"", payload)
+        if b"<!DOCTYPE" in stripped.upper():
+            raise KmyParseError("XML DOCTYPE and ENTITY declarations are not allowed")
+        payload = stripped
     return payload
 
 
 def _attr(element: ET.Element, name: str, default: str = "") -> str:
     value = element.get(name)
     return default if value is None else value
+
+
+def _attr_any(element: ET.Element, names: tuple[str, ...], default: str = "") -> str:
+    for name in names:
+        value = element.get(name)
+        if value is not None:
+            return value
+    return default
 
 
 def _rational(element: ET.Element, name: str, default: str) -> Fraction:
@@ -74,7 +95,7 @@ def _parse_accounts(root: ET.Element) -> tuple[RawAccount, ...]:
     return tuple(
         RawAccount(
             id=_attr(account, "id"),
-            parent_id=_attr(account, "parent"),
+            parent_id=_attr_any(account, ("parentaccount", "parent")),
             type_code=_attr(account, "type"),
             name=_attr(account, "name"),
             currency=_attr(account, "currency"),
@@ -87,9 +108,9 @@ def _parse_accounts(root: ET.Element) -> tuple[RawAccount, ...]:
 def _parse_securities(root: ET.Element) -> tuple[RawSecurity, ...]:
     securities = []
     for security in _iter_items(root, "SECURITIES", "SECURITY"):
-        trading_currency = security.get("tradingcurrency")
-        if trading_currency is None:
-            trading_currency = _attr(security, "tradingCurrency")
+        trading_currency = _attr_any(
+            security, ("trading-currency", "tradingcurrency", "tradingCurrency")
+        )
         securities.append(
             RawSecurity(
                 id=_attr(security, "id"),
@@ -181,7 +202,7 @@ def parse_kmy_xml(data: bytes) -> RawFile:
     except ET.ParseError:
         raise KmyParseError("Invalid KMyMoney XML") from None
 
-    if root.tag != "KMYMONEY":
+    if root.tag not in ("KMYMONEY", "KMYMONEY-FILE"):
         raise KmyParseError("Root element is not KMYMONEY")
     if root.find("ACCOUNTS") is None:
         raise KmyParseError("Missing required ACCOUNTS section")
