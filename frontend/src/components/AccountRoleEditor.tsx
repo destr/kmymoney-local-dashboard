@@ -42,10 +42,31 @@ export function AccountRoleEditor({
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [saveWarnings, setSaveWarnings] = useState<string[]>([]);
+  const [filters, setFilters] = useState<{
+    id: string;
+    name: string;
+    hint: RoleName | "";
+    role: RoleName | "";
+  }>({ id: "", name: "", hint: "", role: "" });
 
   useEffect(() => {
     setDraft(initialDraft(accounts));
   }, [accounts]);
+
+  const idQuery = filters.id.trim().toLocaleLowerCase("ru-RU");
+  const nameQuery = filters.name.trim().toLocaleLowerCase("ru-RU");
+  const filteredAccounts = accounts.filter((account) => {
+    const currentRole = draft[account.id] ?? account.role;
+    const matchesId =
+      !idQuery || account.id.toLocaleLowerCase("ru-RU").includes(idQuery);
+    const matchesName =
+      !nameQuery || account.name.toLocaleLowerCase("ru-RU").includes(nameQuery);
+    const matchesHint = !filters.hint || account.hint === filters.hint;
+    const matchesRole = !filters.role || currentRole === filters.role;
+    return matchesId && matchesName && matchesHint && matchesRole;
+  });
+  const resetFilters = () =>
+    setFilters({ id: "", name: "", hint: "", role: "" });
 
   const save = async () => {
     setSaving(true);
@@ -91,48 +112,126 @@ export function AccountRoleEditor({
       {accounts.length === 0 ? (
         <p>Нет счетов для разметки.</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>ID счёта</th>
-              <th>Название</th>
-              <th>Подсказка</th>
-              <th>Роль</th>
-            </tr>
-          </thead>
-          <tbody>
-            {accounts.map((account) => {
-              const role = draft[account.id] ?? account.role;
-              const selectId = `account-role-${account.id}`;
-              return (
-                <tr key={account.id}>
-                  <td>{account.id}</td>
-                  <td>{account.name}</td>
-                  <td>Подсказка: {ROLE_LABELS[account.hint]}</td>
-                  <td>
-                    <label htmlFor={selectId}>Роль счёта {account.id}</label>
-                    <select
-                      id={selectId}
-                      value={role}
-                      onChange={(event) =>
-                        setDraft((previous) => ({
-                          ...previous,
-                          [account.id]: event.target.value as RoleName,
-                        }))
-                      }
-                    >
-                      {ROLE_OPTIONS.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
+        <>
+          <table>
+            <thead>
+              <tr>
+                <th>ID счёта</th>
+                <th>Название</th>
+                <th>Подсказка</th>
+                <th>Роль</th>
+              </tr>
+              <tr className="account-role-filters">
+                <th>
+                  <input
+                    type="search"
+                    aria-label="Фильтр по ID"
+                    placeholder="Поиск по ID"
+                    value={filters.id}
+                    onChange={(event) =>
+                      setFilters((previous) => ({
+                        ...previous,
+                        id: event.target.value,
+                      }))
+                    }
+                  />
+                </th>
+                <th>
+                  <input
+                    type="search"
+                    aria-label="Фильтр по названию"
+                    placeholder="Поиск по названию"
+                    value={filters.name}
+                    onChange={(event) =>
+                      setFilters((previous) => ({
+                        ...previous,
+                        name: event.target.value,
+                      }))
+                    }
+                  />
+                </th>
+                <th>
+                  <select
+                    aria-label="Фильтр по подсказке"
+                    value={filters.hint}
+                    onChange={(event) =>
+                      setFilters((previous) => ({
+                        ...previous,
+                        hint: event.target.value as RoleName | "",
+                      }))
+                    }
+                  >
+                    <option value="">Все</option>
+                    {ROLE_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </th>
+                <th>
+                  <select
+                    aria-label="Фильтр по роли"
+                    value={filters.role}
+                    onChange={(event) =>
+                      setFilters((previous) => ({
+                        ...previous,
+                        role: event.target.value as RoleName | "",
+                      }))
+                    }
+                  >
+                    <option value="">Все</option>
+                    {ROLE_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredAccounts.map((account) => {
+                const role = draft[account.id] ?? account.role;
+                const selectId = `account-role-${account.id}`;
+                return (
+                  <tr key={account.id}>
+                    <td>{account.id}</td>
+                    <td>{account.name}</td>
+                    <td>Подсказка: {ROLE_LABELS[account.hint]}</td>
+                    <td>
+                      <label htmlFor={selectId}>Роль счёта {account.id}</label>
+                      <select
+                        id={selectId}
+                        value={role}
+                        onChange={(event) =>
+                          setDraft((previous) => ({
+                            ...previous,
+                            [account.id]: event.target.value as RoleName,
+                          }))
+                        }
+                      >
+                        {ROLE_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                );
+              })}
+              {filteredAccounts.length === 0 ? (
+                <tr>
+                  <td colSpan={4}>Нет счетов, подходящих под фильтр.</td>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              ) : null}
+            </tbody>
+          </table>
+          <p className="filter-summary" role="status" aria-live="polite">
+            Показано {filteredAccounts.length} из {accounts.length}
+          </p>
+        </>
       )}
       <div className="role-actions">
         <button
@@ -141,6 +240,13 @@ export function AccountRoleEditor({
           disabled={saving || accounts.length === 0}
         >
           {saving ? "Сохранение…" : "Сохранить разметку"}
+        </button>
+        <button
+          type="button"
+          onClick={resetFilters}
+          disabled={accounts.length === 0}
+        >
+          Сбросить фильтры
         </button>
       </div>
       {message ? <p role="status">{message}</p> : null}
