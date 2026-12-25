@@ -114,7 +114,7 @@ def test_status_reports_import_summary_and_empty_state(tmp_path, sample_kmy_byte
     assert status["data_max"] == "2024-06-30"
     report = status["report"]
     assert report["source_format"] == "xml"
-    assert report["file_version"] == "1"
+    assert report["file_version"] == "5.2.2"
     assert report["counts"]["transactions"] == 4
     assert report["counts"]["accounts"] == 6
     assert report["action_counts"]["Buy"] == 1

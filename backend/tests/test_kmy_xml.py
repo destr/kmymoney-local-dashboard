@@ -22,7 +22,7 @@ def test_parse_realistic_multisplit_and_exact_values(sample_kmy_bytes):
 def test_parse_fixture_sections_and_preserves_order(sample_kmy_bytes):
     raw = parse_kmy_xml(sample_kmy_bytes)
     assert isinstance(raw, RawFile)
-    assert raw.file_version == "1"
+    assert raw.file_version == "5.2.2"
     assert raw.warnings == ()
     assert [a.type_code for a in raw.accounts] == ["7", "15", "1", "2", "12", "13"]
     assert raw.accounts[1].parent_id == "A1"
@@ -46,6 +46,42 @@ def test_parse_fixture_sections_and_preserves_order(sample_kmy_bytes):
     assert div.entry_date == date(2024, 3, 14)
     assert div.commodity == "RUB"
     assert div.memo == "Dividend"
+
+
+def test_file_version_prefers_appversion_over_version():
+    xml = (
+        b'<KMYMONEY>'
+        b'<FILEINFO><VERSION id="1"/><APPVERSION id="5.2.2"/></FILEINFO>'
+        b"<ACCOUNTS/><TRANSACTIONS/>"
+        b"</KMYMONEY>"
+    )
+    raw = parse_kmy_xml(xml)
+    assert raw.file_version == "5.2.2"
+    assert not any("VERSION" in w for w in raw.warnings)
+
+
+def test_file_version_falls_back_to_version_when_appversion_absent():
+    xml = (
+        b'<KMYMONEY>'
+        b'<FILEINFO><VERSION id="5.2.2"/></FILEINFO>'
+        b"<ACCOUNTS/><TRANSACTIONS/>"
+        b"</KMYMONEY>"
+    )
+    raw = parse_kmy_xml(xml)
+    assert raw.file_version == "5.2.2"
+    assert not any("VERSION" in w for w in raw.warnings)
+
+
+def test_missing_fileinfo_version_and_appversion_warns():
+    xml = (
+        b'<KMYMONEY>'
+        b"<FILEINFO/>"
+        b"<ACCOUNTS/><TRANSACTIONS/>"
+        b"</KMYMONEY>"
+    )
+    raw = parse_kmy_xml(xml)
+    assert raw.file_version == ""
+    assert any("VERSION" in w for w in raw.warnings)
 
 
 def test_missing_base_currency_warns_and_falls_back_only_with_rub():

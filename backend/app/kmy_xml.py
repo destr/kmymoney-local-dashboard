@@ -216,11 +216,14 @@ def parse_kmy_xml(data: bytes) -> RawFile:
     if fileinfo is None:
         warnings.append("Missing optional FILEINFO section")
     else:
+        app_version = fileinfo.find("APPVERSION")
         version = fileinfo.find("VERSION")
-        if version is None:
-            warnings.append("Missing FILEINFO/VERSION element")
-        else:
+        if app_version is not None:
+            file_version = _attr(app_version, "id")
+        elif version is not None:
             file_version = _attr(version, "id")
+        else:
+            warnings.append("Missing FILEINFO/VERSION element")
 
     base_currency = ""
     key_value_pairs = root.find("KEYVALUEPAIRS")
